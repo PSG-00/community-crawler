@@ -675,6 +675,10 @@ def admin_get_notes(request: Request):
                 })
             cur.execute("SELECT COUNT(*) FROM dc_posts WHERE is_deleted = TRUE")
             counts["deleted_posts"] = cur.fetchone()[0]
+            cur.execute("SELECT COUNT(*), COUNT(*) FILTER (WHERE is_active = TRUE) FROM discord_webhooks WHERE gallery_id = 'rescene1'")
+            wh_total, wh_active = cur.fetchone()
+            counts["webhooks_total"] = wh_total
+            counts["webhooks_active"] = wh_active
     return {"notes": notes, "counts": counts, "recent_topics": get_recent_topics(25)}
 
 
@@ -1063,7 +1067,8 @@ def admin_get_webhooks(request: Request):
             "last_sent_at": r[5].strftime("%m/%d %H:%M") if r[5] else "전송 기록 없음",
         })
 
-    return {"webhooks": webhooks}
+    active_count = sum(1 for w in webhooks if w["is_active"])
+    return {"webhooks": webhooks, "total_count": len(webhooks), "active_count": active_count}
 
 
 @app.post("/api/admin/webhooks/status")

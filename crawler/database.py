@@ -114,12 +114,11 @@ def init_db():
     );
     CREATE INDEX IF NOT EXISTS idx_discord_webhooks_gallery_active ON discord_webhooks (gallery_id, is_active);
 
-    -- UTC NOW()로 기록된 기존 deleted_at 시각을 KST(+9시간)로 보정
+    -- 이전 배포 시 반복 실행된 +9시간 보정으로 미래 시각이 된 deleted_at 복구 (멱등)
     UPDATE dc_posts
-    SET deleted_at = deleted_at + INTERVAL '9 hours'
+    SET deleted_at = deleted_at - INTERVAL '9 hours'
     WHERE is_deleted = TRUE
-      AND deleted_at IS NOT NULL
-      AND deleted_at < (NOW() AT TIME ZONE 'Asia/Seoul') - INTERVAL '4 hours';
+      AND deleted_at > (NOW() AT TIME ZONE 'Asia/Seoul');
 
     -- 일별 사이트 조회수 및 방문자 통계 테이블
     CREATE TABLE IF NOT EXISTS site_daily_stats (

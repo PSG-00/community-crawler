@@ -120,6 +120,31 @@ def init_db():
     WHERE is_deleted = TRUE
       AND deleted_at IS NOT NULL
       AND deleted_at < (NOW() AT TIME ZONE 'Asia/Seoul') - INTERVAL '4 hours';
+
+    -- 일별 사이트 조회수 및 방문자 통계 테이블
+    CREATE TABLE IF NOT EXISTS site_daily_stats (
+        stat_date DATE PRIMARY KEY,
+        page_views INTEGER NOT NULL DEFAULT 0,
+        unique_visitors INTEGER NOT NULL DEFAULT 0,
+        search_views INTEGER NOT NULL DEFAULT 0,
+        content_views INTEGER NOT NULL DEFAULT 0,
+        updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW()
+    );
+
+    -- 일별 고유 방문자(UV) 및 접속 IP 통계 테이블
+    CREATE TABLE IF NOT EXISTS site_daily_visitors (
+        stat_date DATE NOT NULL,
+        visitor_hash VARCHAR(64) NOT NULL,
+        ip_address VARCHAR(64) NOT NULL DEFAULT '',
+        user_agent TEXT DEFAULT '',
+        hit_count INTEGER NOT NULL DEFAULT 1,
+        search_count INTEGER NOT NULL DEFAULT 0,
+        content_count INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
+        last_seen_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
+        PRIMARY KEY (stat_date, visitor_hash)
+    );
+    CREATE INDEX IF NOT EXISTS idx_site_daily_visitors_date_seen ON site_daily_visitors (stat_date DESC, last_seen_at DESC);
     """
     with get_db() as conn:
         with conn.cursor() as cur:

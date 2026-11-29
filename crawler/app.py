@@ -35,6 +35,64 @@ def verify_admin(request: Request) -> bool:
     return cookie_token == ADMIN_TOKEN or header_pw == ADMIN_PASSWORD
 
 
+BOT_UA_RE = re.compile(r"(bot|crawl|spider|slurp|uptime|headless|python-urllib|python-requests|curl/|wget/)", re.I)
+
+
+def record_site_metric(request: Request, is_page_view: bool = False, is_search: bool = False, is_content_view: bool = False):
+    """일반 사용자 접속·검색·본문 열람 시 일별 조회수 및 접속 IP 통계 기록"""
+    try:
+        ua = (request.headers.get("user-agent") or "").strip()
+        if not ua or BOT_UA_RE.search(ua):
+            return
+
+        ip = (
+            request.headers.get("cf-connecting-ip")
+            or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+            or request.headers.get("x-real-ip")
+            or (request.client.host if request.client else "unknown")
+        ).strip()[:64]
+        now_kst = datetime.now(KST)
+        today_kst = now_kst.date()
+        now_naive = now_kst.replace(tzinfo=None)
+
+        pv_inc = 1 if is_page_view else 0
+        sv_inc = 1 if is_search else 0
+        cv_inc = 1 if is_content_view else 0
+        if pv_inc == 0 and sv_inc == 0 and cv_inc == 0:
+            return
+
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    INSERT INTO site_daily_visitors
+                        (stat_date, visitor_hash, ip_address, user_agent, hit_count, search_count, content_count, created_at, last_seen_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (stat_date, visitor_hash) DO UPDATE SET
+                        hit_count = site_daily_visitors.hit_count + EXCLUDED.hit_count,
+                        search_count = site_daily_visitors.search_count + EXCLUDED.search_count,
+                        content_count = site_daily_visitors.content_count + EXCLUDED.content_count,
+                        last_seen_at = EXCLUDED.last_seen_at,
+                        user_agent = COALESCE(NULLIF(EXCLUDED.user_agent, ''), site_daily_visitors.user_agent)
+                    RETURNING (xmax = 0)
+                """, (today_kst, ip, ip, ua[:300], pv_inc, sv_inc, cv_inc, now_naive, now_naive))
+                row = cur.fetchone()
+                uv_inc = 1 if (row and row[0]) else 0
+
+                cur.execute("""
+                    INSERT INTO site_daily_stats (stat_date, page_views, unique_visitors, search_views, content_views, updated_at)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (stat_date) DO UPDATE SET
+                        page_views = site_daily_stats.page_views + EXCLUDED.page_views,
+                        unique_visitors = site_daily_stats.unique_visitors + EXCLUDED.unique_visitors,
+                        search_views = site_daily_stats.search_views + EXCLUDED.search_views,
+                        content_views = site_daily_stats.content_views + EXCLUDED.content_views,
+                        updated_at = EXCLUDED.updated_at
+                """, (today_kst, pv_inc, uv_inc, sv_inc, cv_inc, now_naive))
+            conn.commit()
+    except Exception:
+        pass
+
+
 def check_dc_post_deleted(gallery_id: str, post_id: int, timeout: int = 4) -> Optional[bool]:
     """
     디시인사이드 원본 게시글이 현재 삭제되었는지 실시간 확인:
@@ -432,6 +490,11 @@ def index(
         q=q, target=target, sub_q=sub_q, sub_target=sub_target,
         period=period, start_date=start_date, end_date=end_date, page=1
     )
+    record_site_metric(
+        request,
+        is_page_view=True,
+        is_search=bool((q or "").strip() or (sub_q or "").strip() or period != "all")
+    )
 
     with get_db() as conn:
         with conn.cursor() as cur:
@@ -488,6 +551,7 @@ def api_search(
 
 @app.get("/api/post/{post_id}/content")
 def api_get_post_content(
+    request: Request,
     post_id: int,
     q: Optional[str] = Query(None),
     sub_q: Optional[str] = Query(None)
@@ -497,6 +561,7 @@ def api_get_post_content(
     - 디시인사이드에서 삭제된 글이면 is_deleted=TRUE로 마킹하고 일반 뷰에서 즉시 삭제/차단(관리자 보관소로 이동)
     - 정상 존재하는 글이면 본문(검색어 하이라이트 포함)을 반환
     """
+    record_site_metric(request, is_content_view=True)
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute("""
@@ -1069,6 +1134,120 @@ def admin_get_webhooks(request: Request):
 
     active_count = sum(1 for w in webhooks if w["is_active"])
     return {"webhooks": webhooks, "total_count": len(webhooks), "active_count": active_count}
+
+
+@app.get("/api/admin/traffic")
+def admin_get_traffic(request: Request, days: int = Query(14, ge=1, le=90)):
+    """관리자 전용: 일별 사이트 조회수, 고유 방문자(IP), 접속 IP 상세 내역 조회"""
+    if not verify_admin(request):
+        raise HTTPException(status_code=401, detail="관리자 인증이 필요합니다.")
+
+    today_kst = datetime.now(KST).date()
+    yesterday_kst = today_kst - timedelta(days=1)
+    start_date = today_kst - timedelta(days=days - 1)
+
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT stat_date, page_views, unique_visitors, search_views, content_views
+                FROM site_daily_stats
+                WHERE stat_date >= %s
+                ORDER BY stat_date ASC
+            """, (start_date,))
+            rows = cur.fetchall()
+
+            cur.execute("""
+                SELECT
+                    COALESCE(SUM(page_views), 0),
+                    COALESCE(SUM(unique_visitors), 0),
+                    COALESCE(SUM(search_views), 0),
+                    COALESCE(SUM(content_views), 0)
+                FROM site_daily_stats
+            """)
+            tot_pv, tot_uv, tot_sv, tot_cv = cur.fetchone()
+
+            cur.execute("""
+                SELECT COUNT(DISTINCT ip_address)
+                FROM site_daily_visitors
+                WHERE stat_date >= %s AND ip_address != ''
+            """, (start_date,))
+            period_unique_ips = cur.fetchone()[0]
+
+            cur.execute("""
+                SELECT stat_date, ip_address, hit_count, search_count, content_count, user_agent, created_at, last_seen_at
+                FROM site_daily_visitors
+                WHERE stat_date >= %s
+                ORDER BY last_seen_at DESC
+                LIMIT 100
+            """, (start_date,))
+            ip_rows = cur.fetchall()
+
+    row_map = {
+        r[0]: {
+            "page_views": r[1],
+            "unique_visitors": r[2],
+            "search_views": r[3],
+            "content_views": r[4],
+        }
+        for r in rows
+    }
+
+    daily = []
+    period_pv = 0
+    for i in range(days):
+        d = start_date + timedelta(days=i)
+        info = row_map.get(d, {"page_views": 0, "unique_visitors": 0, "search_views": 0, "content_views": 0})
+        period_pv += info["page_views"]
+        daily.append({
+            "date": d.strftime("%Y-%m-%d"),
+            "label": d.strftime("%m/%d"),
+            "page_views": info["page_views"],
+            "unique_visitors": info["unique_visitors"],
+            "search_views": info["search_views"],
+            "content_views": info["content_views"],
+        })
+
+    visitors = []
+    for vr in ip_rows:
+        s_date, ip_addr, hits, searches, contents, ua_str, first_dt, last_dt = vr
+        ua_l = (ua_str or "").lower()
+        if "mobile" in ua_l or "android" in ua_l or "iphone" in ua_l:
+            device = "모바일"
+        elif ua_str:
+            device = "PC"
+        else:
+            device = "-"
+        visitors.append({
+            "date": s_date.strftime("%m/%d"),
+            "ip": ip_addr,
+            "hit_count": hits,
+            "search_count": searches,
+            "content_count": contents,
+            "device": device,
+            "user_agent": (ua_str or "")[:90],
+            "first_seen": first_dt.strftime("%m/%d %H:%M") if first_dt else "",
+            "last_seen": last_dt.strftime("%m/%d %H:%M:%S") if last_dt else "",
+        })
+
+    today_info = row_map.get(today_kst, {"page_views": 0, "unique_visitors": 0, "search_views": 0, "content_views": 0})
+    yest_info = row_map.get(yesterday_kst, {"page_views": 0, "unique_visitors": 0, "search_views": 0, "content_views": 0})
+
+    return {
+        "days": days,
+        "summary": {
+            "today_views": today_info["page_views"],
+            "today_visitors": today_info["unique_visitors"],
+            "yesterday_views": yest_info["page_views"],
+            "yesterday_visitors": yest_info["unique_visitors"],
+            "total_views": tot_pv,
+            "total_searches": tot_sv,
+            "total_content_views": tot_cv,
+            "period_unique_ips": period_unique_ips,
+            "avg_daily_views": round(period_pv / days, 1),
+        },
+        "daily": daily,
+        "visitors": visitors,
+    }
 
 
 @app.post("/api/admin/webhooks/status")

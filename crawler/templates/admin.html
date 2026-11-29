@@ -180,6 +180,11 @@
                     <span>🗑️ 삭제글 보관함</span>
                     <span id="deletedCountBadge" class="bg-rose-100 text-rose-700 text-[10px] font-bold px-1.5 py-0.5 rounded-full">0</span>
                 </button>
+                <button type="button" id="adminTabTraffic" onclick="switchAdminTab('traffic')"
+                        class="px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-800 cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                    <i class="fa-solid fa-chart-line text-emerald-600"></i>
+                    <span>📊 사이트 조회수</span>
+                </button>
             </div>
         </div>
 
@@ -352,6 +357,105 @@
             </div>
         </div>
 
+        <!-- 섹션 F: 사이트 조회수 & 실 방문자 IP 통계 -->
+        <div id="sectionTraffic" class="hidden space-y-4">
+            <div class="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <h3 class="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-1.5">
+                        <i class="fa-solid fa-chart-line text-emerald-600"></i>
+                        <span>사이트 조회수 및 실 방문자(IP) 통계</span>
+                    </h3>
+                    <p class="text-xs text-slate-500 mt-0.5">
+                        일반 사용자 접속(봇 제외) 기준 일별 조회수, 고유 IP 방문자 수, 최근 접속 IP 기록입니다.
+                    </p>
+                </div>
+                <div class="flex items-center gap-1 self-end sm:self-auto">
+                    <button type="button" onclick="loadTrafficStats(7)" id="trafficDays7"
+                            class="traffic-days-btn px-2.5 py-1 text-xs rounded-lg font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer transition">7일</button>
+                    <button type="button" onclick="loadTrafficStats(14)" id="trafficDays14"
+                            class="traffic-days-btn px-2.5 py-1 text-xs rounded-lg font-bold bg-slate-800 text-white cursor-pointer transition">14일</button>
+                    <button type="button" onclick="loadTrafficStats(30)" id="trafficDays30"
+                            class="traffic-days-btn px-2.5 py-1 text-xs rounded-lg font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer transition">30일</button>
+                    <button type="button" onclick="loadTrafficStats(currentTrafficDays)" title="새로고침"
+                            class="p-1.5 px-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 border border-slate-200 rounded-lg text-xs transition cursor-pointer">
+                        <i class="fa-solid fa-rotate-right"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 요약 카드 -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-2xs">
+                    <div class="text-[11px] text-slate-500 font-medium">오늘 조회수</div>
+                    <div class="text-xl font-extrabold text-indigo-600 mt-0.5" id="trTodayViews">-</div>
+                    <div class="text-[11px] text-slate-400 mt-0.5" id="trTodayVisitors">실 방문자: -명</div>
+                </div>
+                <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-2xs">
+                    <div class="text-[11px] text-slate-500 font-medium">어제 조회수</div>
+                    <div class="text-xl font-extrabold text-slate-800 mt-0.5" id="trYestViews">-</div>
+                    <div class="text-[11px] text-slate-400 mt-0.5" id="trYestVisitors">실 방문자: -명</div>
+                </div>
+                <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-2xs">
+                    <div class="text-[11px] text-slate-500 font-medium">누적 총 조회수</div>
+                    <div class="text-xl font-extrabold text-emerald-600 mt-0.5" id="trTotalViews">-</div>
+                    <div class="text-[11px] text-slate-400 mt-0.5" id="trTotalSub">검색 - · 본문 -</div>
+                </div>
+                <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-2xs">
+                    <div class="text-[11px] text-slate-500 font-medium">기간 내 고유 IP / 일평균</div>
+                    <div class="text-xl font-extrabold text-amber-600 mt-0.5" id="trPeriodIps">-</div>
+                    <div class="text-[11px] text-slate-400 mt-0.5" id="trAvgViews">일평균 조회: -건</div>
+                </div>
+            </div>
+
+            <!-- 일별 조회수 차트 & 표 -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-5 shadow-2xs space-y-3">
+                <h4 class="text-sm font-bold text-slate-800">일별 조회수 추이</h4>
+                <div id="trafficChart" class="flex items-end gap-1.5 h-36 pt-4 border-b border-slate-100 overflow-x-auto"></div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-xs text-left">
+                        <thead class="text-[11px] text-slate-500 border-b border-slate-200 bg-slate-50/70">
+                            <tr>
+                                <th class="py-2 px-2.5">날짜</th>
+                                <th class="py-2 px-2.5 text-right">조회수(PV)</th>
+                                <th class="py-2 px-2.5 text-right">고유 IP(UV)</th>
+                                <th class="py-2 px-2.5 text-right">검색 횟수</th>
+                                <th class="py-2 px-2.5 text-right">본문 열람</th>
+                            </tr>
+                        </thead>
+                        <tbody id="trafficDailyTable" class="divide-y divide-slate-100"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- 최근 접속 IP 목록 (실 사용자 조회) -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-5 shadow-2xs space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                    <h4 class="text-sm font-bold text-slate-800 flex items-center gap-1.5">
+                        <i class="fa-solid fa-network-wired text-indigo-600"></i>
+                        <span>최근 접속 IP 내역 (최신 100건)</span>
+                    </h4>
+                    <input type="text" id="trafficIpFilter" oninput="renderTrafficVisitors()" placeholder="IP 필터 검색..."
+                           class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-mono focus:outline-none focus:border-indigo-600 w-36 sm:w-48">
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-xs text-left">
+                        <thead class="text-[11px] text-slate-500 border-b border-slate-200 bg-slate-50/70">
+                            <tr>
+                                <th class="py-2 px-2.5">날짜</th>
+                                <th class="py-2 px-2.5">접속 IP</th>
+                                <th class="py-2 px-2.5">기기</th>
+                                <th class="py-2 px-2.5 text-right">조회</th>
+                                <th class="py-2 px-2.5 text-right">검색</th>
+                                <th class="py-2 px-2.5 text-right">본문</th>
+                                <th class="py-2 px-2.5">최근 접속</th>
+                            </tr>
+                        </thead>
+                        <tbody id="trafficVisitorsTable" class="divide-y divide-slate-100 font-mono"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
         {% endif %}
     </main>
 
@@ -397,11 +501,13 @@
             const secAuthors = document.getElementById('sectionAuthors');
             const secWebhooks = document.getElementById('sectionWebhooks');
             const secDeleted = document.getElementById('sectionDeleted');
+            const secTraffic = document.getElementById('sectionTraffic');
             const tabNotes = document.getElementById('adminTabNotes');
             const tabTopics = document.getElementById('adminTabTopics');
             const tabAuthors = document.getElementById('adminTabAuthors');
             const tabWebhooks = document.getElementById('adminTabWebhooks');
             const tabDeleted = document.getElementById('adminTabDeleted');
+            const tabTraffic = document.getElementById('adminTabTraffic');
             const filterBar = document.getElementById('noteFilterBar');
 
             if (secNotes) secNotes.classList.add('hidden');
@@ -409,6 +515,7 @@
             if (secAuthors) secAuthors.classList.add('hidden');
             if (secWebhooks) secWebhooks.classList.add('hidden');
             if (secDeleted) secDeleted.classList.add('hidden');
+            if (secTraffic) secTraffic.classList.add('hidden');
             if (filterBar) filterBar.classList.add('hidden');
 
             const activeClass = "px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-bold border-b-2 border-indigo-600 text-indigo-600 cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0";
@@ -419,6 +526,7 @@
             if (tabAuthors) tabAuthors.className = inactiveClass;
             if (tabWebhooks) tabWebhooks.className = inactiveClass;
             if (tabDeleted) tabDeleted.className = inactiveClass;
+            if (tabTraffic) tabTraffic.className = inactiveClass;
 
             if (tab === 'topics') {
                 if (secTopics) secTopics.classList.remove('hidden');
@@ -437,6 +545,10 @@
                 if (secDeleted) secDeleted.classList.remove('hidden');
                 if (tabDeleted) tabDeleted.className = activeClass;
                 loadDeletedPosts(1);
+            } else if (tab === 'traffic') {
+                if (secTraffic) secTraffic.classList.remove('hidden');
+                if (tabTraffic) tabTraffic.className = activeClass;
+                loadTrafficStats(currentTrafficDays);
             } else {
                 if (secNotes) secNotes.classList.remove('hidden');
                 if (filterBar) filterBar.classList.remove('hidden');
@@ -1165,6 +1277,96 @@
             } catch (err) {
                 alert('서버 통신 오류가 발생했습니다.');
             }
+        }
+
+        // ================= 사이트 조회수 & 접속 IP 통계 =================
+        let currentTrafficDays = 14;
+        let trafficVisitors = [];
+
+        async function loadTrafficStats(days = 14) {
+            currentTrafficDays = days;
+            document.querySelectorAll('.traffic-days-btn').forEach(btn => {
+                btn.className = "traffic-days-btn px-2.5 py-1 text-xs rounded-lg font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer transition";
+            });
+            const activeBtn = document.getElementById(`trafficDays${days}`);
+            if (activeBtn) {
+                activeBtn.className = "traffic-days-btn px-2.5 py-1 text-xs rounded-lg font-bold bg-slate-800 text-white cursor-pointer transition";
+            }
+
+            try {
+                const res = await fetch(`/api/admin/traffic?days=${days}`);
+                if (!res.ok) throw new Error('Failed');
+                const data = await res.json();
+                const s = data.summary || {};
+                const daily = data.daily || [];
+                trafficVisitors = data.visitors || [];
+
+                document.getElementById('trTodayViews').innerText = `${(s.today_views || 0).toLocaleString()}회`;
+                document.getElementById('trTodayVisitors').innerText = `실 방문자: ${(s.today_visitors || 0).toLocaleString()}명`;
+                document.getElementById('trYestViews').innerText = `${(s.yesterday_views || 0).toLocaleString()}회`;
+                document.getElementById('trYestVisitors').innerText = `실 방문자: ${(s.yesterday_visitors || 0).toLocaleString()}명`;
+                document.getElementById('trTotalViews').innerText = `${(s.total_views || 0).toLocaleString()}회`;
+                document.getElementById('trTotalSub').innerText = `검색 ${(s.total_searches || 0).toLocaleString()} · 본문 ${(s.total_content_views || 0).toLocaleString()}`;
+                document.getElementById('trPeriodIps').innerText = `${(s.period_unique_ips || 0).toLocaleString()}명`;
+                document.getElementById('trAvgViews').innerText = `일평균 조회: ${s.avg_daily_views || 0}회`;
+
+                // 막대 차트 렌더링
+                const maxPv = Math.max(1, ...daily.map(d => d.page_views || 0));
+                const chartEl = document.getElementById('trafficChart');
+                if (chartEl) {
+                    chartEl.innerHTML = daily.map(d => {
+                        const h = Math.max(4, Math.round(((d.page_views || 0) / maxPv) * 100));
+                        return `
+                        <div class="flex-1 min-w-[20px] flex flex-col items-center justify-end h-full group" title="${d.date} | 조회 ${d.page_views}회 · 방문자 ${d.unique_visitors}명">
+                            <span class="text-[9px] font-mono text-slate-500 mb-1 opacity-0 group-hover:opacity-100 transition">${d.page_views}</span>
+                            <div class="w-full max-w-[24px] bg-indigo-500 hover:bg-indigo-600 rounded-t-md transition-all" style="height: ${h}%"></div>
+                            <span class="text-[9px] text-slate-400 mt-1 whitespace-nowrap">${d.label}</span>
+                        </div>`;
+                    }).join('');
+                }
+
+                // 일별 표 (최신 날짜 상단)
+                const dailyTbody = document.getElementById('trafficDailyTable');
+                if (dailyTbody) {
+                    dailyTbody.innerHTML = [...daily].reverse().map(d => `
+                        <tr class="hover:bg-slate-50/70">
+                            <td class="py-2 px-2.5 font-mono text-slate-700">${d.date}</td>
+                            <td class="py-2 px-2.5 text-right font-bold text-indigo-600 font-mono">${d.page_views.toLocaleString()}</td>
+                            <td class="py-2 px-2.5 text-right font-semibold text-emerald-700 font-mono">${d.unique_visitors.toLocaleString()}</td>
+                            <td class="py-2 px-2.5 text-right text-slate-600 font-mono">${d.search_views.toLocaleString()}</td>
+                            <td class="py-2 px-2.5 text-right text-slate-600 font-mono">${d.content_views.toLocaleString()}</td>
+                        </tr>
+                    `).join('');
+                }
+
+                renderTrafficVisitors();
+            } catch (err) {
+                console.error(err);
+            }
+        }
+
+        function renderTrafficVisitors() {
+            const tbody = document.getElementById('trafficVisitorsTable');
+            if (!tbody) return;
+            const kw = (document.getElementById('trafficIpFilter')?.value || '').trim().toLowerCase();
+            const rows = kw ? trafficVisitors.filter(v => (v.ip || '').toLowerCase().includes(kw)) : trafficVisitors;
+
+            if (rows.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-slate-400 font-sans">기록된 접속 IP 내역이 없습니다.</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = rows.map(v => `
+                <tr class="hover:bg-slate-50/70">
+                    <td class="py-2 px-2.5 text-slate-500">${escapeHtml(v.date)}</td>
+                    <td class="py-2 px-2.5 font-bold text-slate-800" title="${escapeHtml(v.user_agent)}">${escapeHtml(v.ip)}</td>
+                    <td class="py-2 px-2.5 font-sans text-slate-600">${escapeHtml(v.device)}</td>
+                    <td class="py-2 px-2.5 text-right text-indigo-600 font-bold">${v.hit_count}</td>
+                    <td class="py-2 px-2.5 text-right text-slate-600">${v.search_count}</td>
+                    <td class="py-2 px-2.5 text-right text-slate-600">${v.content_count}</td>
+                    <td class="py-2 px-2.5 text-slate-500">${escapeHtml(v.last_seen)}</td>
+                </tr>
+            `).join('');
         }
         </script>
 

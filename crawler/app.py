@@ -1494,6 +1494,196 @@ def admin_author_profile(request: Request, author_code: str):
     }
 
 
+PROFILE_BACKFILL_STATE = {
+    "running": False,
+    "done": False,
+    "current_page": 0,
+    "scanned_posts": 0,
+    "updated_profiles": 0,
+    "current_date": "",
+    "min_post_id": 0,
+    "error": "",
+    "started_at": "",
+    "finished_at": "",
+}
+
+
+def _profile_backfill_worker():
+    """목록 페이지만 고속 스캔(본문 미수집)하여 갤러리 개설~90일 전까지의 author_profiles & author_nickname_history 백필"""
+    import threading
+    from psycopg2.extras import execute_values
+    from crawler import parse_list_page
+
+    PROFILE_BACKFILL_STATE.update({
+        "running": True,
+        "done": False,
+        "current_page": 0,
+        "scanned_posts": 0,
+        "updated_profiles": 0,
+        "current_date": "",
+        "min_post_id": 0,
+        "error": "",
+        "started_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"),
+        "finished_at": "",
+    })
+
+    try:
+        # 1. 현재 dc_posts에서 90일 구간 시작점(9월 이후 최소 post_id) 확인
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT MIN(post_id) FROM dc_posts WHERE gallery_id = 'rescene1' AND created_at >= '2026-09-01'")
+                row = cur.fetchone()
+                cutoff_post_id = row[0] if (row and row[0]) else 999999999
+
+        # 2. cutoff_post_id 근처 시작 페이지를 이진 탐색으로 빠르게 찾기
+        lo, hi = 1, 15000
+        start_page = 1
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            pts = parse_list_page("rescene1", page=mid)
+            if not pts:
+                hi = mid - 1
+                continue
+            top_id = pts[0][0]
+            if top_id > cutoff_post_id:
+                start_page = mid
+                lo = mid + 1
+            else:
+                hi = mid - 1
+            time.sleep(0.08)
+
+        page = max(1, start_page - 2)
+        last_seen_min_id = cutoff_post_id
+        consecutive_empty = 0
+
+        prof_buf = {}
+        nick_buf = {}
+
+        def flush_buffers():
+            if not prof_buf and not nick_buf:
+                return
+            with get_db() as conn:
+                with conn.cursor() as cur:
+                    if prof_buf:
+                        p_rows = [(ac, v[0], v[1], v[2], v[3]) for ac, v in prof_buf.items()]
+                        execute_values(cur, """
+                            INSERT INTO author_profiles (author_code, latest_nickname, first_post_at, last_post_at, total_posts_seen, updated_at)
+                            VALUES %s
+                            ON CONFLICT (author_code) DO UPDATE SET
+                                latest_nickname = CASE WHEN EXCLUDED.last_post_at >= COALESCE(author_profiles.last_post_at, EXCLUDED.last_post_at)
+                                                       THEN EXCLUDED.latest_nickname ELSE author_profiles.latest_nickname END,
+                                first_post_at = LEAST(COALESCE(author_profiles.first_post_at, EXCLUDED.first_post_at), EXCLUDED.first_post_at),
+                                last_post_at = GREATEST(COALESCE(author_profiles.last_post_at, EXCLUDED.last_post_at), EXCLUDED.last_post_at),
+                                total_posts_seen = author_profiles.total_posts_seen + EXCLUDED.total_posts_seen,
+                                updated_at = NOW();
+                        """, p_rows, template="(%s, %s, %s, %s, %s, NOW())")
+                        PROFILE_BACKFILL_STATE["updated_profiles"] += len(p_rows)
+                    if nick_buf:
+                        n_rows = [(ac, nk, v[0], v[1], v[2]) for (ac, nk), v in nick_buf.items()]
+                        execute_values(cur, """
+                            INSERT INTO author_nickname_history (author_code, nickname, first_seen_at, last_seen_at, post_count)
+                            VALUES %s
+                            ON CONFLICT (author_code, nickname) DO UPDATE SET
+                                first_seen_at = LEAST(author_nickname_history.first_seen_at, EXCLUDED.first_seen_at),
+                                last_seen_at = GREATEST(author_nickname_history.last_seen_at, EXCLUDED.last_seen_at),
+                                post_count = author_nickname_history.post_count + EXCLUDED.post_count;
+                        """, n_rows)
+                conn.commit()
+            prof_buf.clear()
+            nick_buf.clear()
+
+        while True:
+            posts = parse_list_page("rescene1", page=page)
+            if not posts:
+                consecutive_empty += 1
+                if consecutive_empty >= 5:
+                    break
+                page += 1
+                time.sleep(0.3)
+                continue
+
+            fresh_posts = [p for p in posts if p[0] < last_seen_min_id]
+            if not fresh_posts:
+                # 이미 스캔한 구간이거나 갤러리 마지막 페이지 반복 도달
+                if posts[-1][0] >= last_seen_min_id:
+                    consecutive_empty += 1
+                    if consecutive_empty >= 4:
+                        break
+                page += 1
+                time.sleep(0.12)
+                continue
+
+            consecutive_empty = 0
+            last_seen_min_id = min(p[0] for p in fresh_posts)
+            PROFILE_BACKFILL_STATE["current_page"] = page
+            PROFILE_BACKFILL_STATE["min_post_id"] = last_seen_min_id
+            PROFILE_BACKFILL_STATE["current_date"] = fresh_posts[-1][6].strftime("%Y-%m-%d %H:%M")
+
+            for p in fresh_posts:
+                _, _, _, _, nick, acode, dt = p
+                PROFILE_BACKFILL_STATE["scanned_posts"] += 1
+                if not acode or not dt:
+                    continue
+                nick_clean = (nick or "ㅇㅇ").strip()[:100]
+                cur_p = prof_buf.get(acode)
+                if not cur_p:
+                    prof_buf[acode] = [nick_clean, dt, dt, 1]
+                else:
+                    if dt < cur_p[1]:
+                        cur_p[1] = dt
+                    if dt >= cur_p[2]:
+                        cur_p[2] = dt
+                        cur_p[0] = nick_clean
+                    cur_p[3] += 1
+
+                if nick_clean:
+                    nk = (acode, nick_clean)
+                    cur_n = nick_buf.get(nk)
+                    if not cur_n:
+                        nick_buf[nk] = [dt, dt, 1]
+                    else:
+                        if dt < cur_n[0]:
+                            cur_n[0] = dt
+                        if dt > cur_n[1]:
+                            cur_n[1] = dt
+                        cur_n[2] += 1
+
+            if page % 10 == 0:
+                flush_buffers()
+
+            page += 1
+            time.sleep(0.12)
+
+        flush_buffers()
+        PROFILE_BACKFILL_STATE["done"] = True
+    except Exception as e:
+        PROFILE_BACKFILL_STATE["error"] = str(e)
+    finally:
+        PROFILE_BACKFILL_STATE["running"] = False
+        PROFILE_BACKFILL_STATE["finished_at"] = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+
+
+@app.post("/api/admin/profile-backfill/start")
+def admin_start_profile_backfill(request: Request):
+    """관리자 전용: 전 기간 작성자 프로필 목록 고속 백필 시작"""
+    if not verify_admin(request):
+        raise HTTPException(status_code=401, detail="관리자 인증이 필요합니다.")
+    if PROFILE_BACKFILL_STATE["running"]:
+        return {"success": True, "already_running": True, "state": PROFILE_BACKFILL_STATE}
+    import threading
+    t = threading.Thread(target=_profile_backfill_worker, daemon=True)
+    t.start()
+    return {"success": True, "started": True, "state": PROFILE_BACKFILL_STATE}
+
+
+@app.get("/api/admin/profile-backfill/status")
+def admin_profile_backfill_status(request: Request):
+    """관리자 전용: 전 기간 작성자 프로필 고속 백필 진행 상태 조회"""
+    if not verify_admin(request):
+        raise HTTPException(status_code=401, detail="관리자 인증이 필요합니다.")
+    return PROFILE_BACKFILL_STATE
+
+
 @app.get("/api/admin/author-code-words")
 def admin_author_code_words(request: Request):
     """관리자 전용: 저장된 식별코드 중 '영문 단어 + 숫자 4자리' 형식에서 영문 단어 부분만 집계(삭제글 포함)"""

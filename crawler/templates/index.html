@@ -770,10 +770,13 @@
             }
         }
 
-        // ================= 무한 스크롤 구현 (IntersectionObserver) =================
+        // ================= 커서 기반 무한 스크롤 + 1페이지 선로딩 =================
         let currentPage = 1;
         let hasNext = {{ 'true' if has_next else 'false' }};
+        let nextCursor = {{ next_cursor if next_cursor else 'null' }};
         let isLoading = false;
+        let prefetchedData = null;
+        let prefetchPromise = null;
 
         const currentParams = {
             q: "{{ q }}",
@@ -825,57 +828,90 @@
             </div>`;
         }
 
+        function fetchSearchPage(cursorId, pageNum) {
+            const params = new URLSearchParams({
+                ...currentParams,
+                page: pageNum
+            });
+            if (cursorId) params.set('cursor_id', cursorId);
+            return fetch(`/api/search?${params.toString()}`).then(r => r.json());
+        }
+
+        function prefetchNextPage() {
+            if (!hasNext || !nextCursor || prefetchedData || prefetchPromise) return;
+            const targetCursor = nextCursor;
+            const targetPage = currentPage + 1;
+            prefetchPromise = fetchSearchPage(targetCursor, targetPage)
+                .then(data => {
+                    if (nextCursor === targetCursor) {
+                        prefetchedData = data;
+                    }
+                    return data;
+                })
+                .catch(() => null)
+                .finally(() => {
+                    prefetchPromise = null;
+                });
+        }
+
         async function loadNextPage() {
             if (!hasNext || isLoading) return;
             isLoading = true;
 
             const loader = document.getElementById('scrollLoader');
             const scrollEnd = document.getElementById('scrollEnd');
-            if (loader) loader.classList.remove('hidden');
+            if (!prefetchedData && loader) loader.classList.remove('hidden');
 
             const nextPage = currentPage + 1;
-            const params = new URLSearchParams({
-                ...currentParams,
-                page: nextPage
-            });
 
             try {
-                const resp = await fetch(`/api/search?${params.toString()}`);
-                const data = await resp.json();
+                let data = prefetchedData;
+                prefetchedData = null;
+                if (!data && prefetchPromise) {
+                    data = await prefetchPromise;
+                }
+                if (!data) {
+                    data = await fetchSearchPage(nextCursor, nextPage);
+                }
 
-                if (data.results && data.results.length > 0) {
+                if (data && data.results && data.results.length > 0) {
                     const container = document.getElementById('resultsContainer');
                     const htmlFragment = data.results.map(renderCard).join('');
                     container.insertAdjacentHTML('beforeend', htmlFragment);
 
                     currentPage = nextPage;
-                    hasNext = data.has_next;
+                    hasNext = Boolean(data.has_next);
+                    nextCursor = data.next_cursor || null;
                 } else {
                     hasNext = false;
+                    nextCursor = null;
                 }
 
                 if (!hasNext) {
                     if (loader) loader.classList.add('hidden');
                     if (scrollEnd) scrollEnd.classList.remove('hidden');
+                } else {
+                    prefetchNextPage();
                 }
             } catch (err) {
                 console.error("다음 페이지 로드 실패:", err);
             } finally {
                 isLoading = false;
-                if (!hasNext && loader) loader.classList.add('hidden');
+                if (loader) loader.classList.add('hidden');
             }
         }
 
-        // 스크롤 감지기
+        // 스크롤 감지기 (여유 거리 800px + 초기 1페이지 선로딩)
         const sentinel = document.getElementById('scrollSentinel');
         if (sentinel && hasNext) {
             const observer = new IntersectionObserver((entries) => {
                 if (entries[0].isIntersecting) {
                     loadNextPage();
                 }
-            }, { rootMargin: '300px' });
+            }, { rootMargin: '800px' });
 
             observer.observe(sentinel);
+            setTimeout(prefetchNextPage, 250);
         }
 
         // ================= 디스코드 웹훅 모달 및 등록/해제 =================

@@ -343,7 +343,8 @@ def execute_search(
     end_date: Optional[str] = None,
     page: int = 1,
     page_size: int = 30,
-    exact: bool = False
+    exact: bool = False,
+    cursor_id: Optional[int] = None
 ):
     keyword = (q or "").strip()
     sub_keyword = (sub_q or "").strip()
@@ -416,23 +417,37 @@ def execute_search(
         where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
 
         has_next = False
+        next_cursor = None
         with get_db() as conn:
             with conn.cursor() as cur:
-                # 목록 조회 시에는 본문(content)을 반환하지 않고 제목과 메타데이터만 조회 (잊힐 권리 보호)
-                # page_size + 1건을 먼저 조회해 1페이지 결과가 page_size 이하이거나 무한 스크롤(page > 1)일 때 불필요한 COUNT(*) 생략
-                query = f"""
-                    SELECT post_id, gallery_id, title, nickname, author_code, created_at
-                    FROM dc_posts
-                    {where_sql}
-                    ORDER BY post_id DESC
-                    LIMIT %s OFFSET %s
-                """
-                cur.execute(query, params + [page_size + 1, offset])
+                # 커서 기반(cursor_id) 조회 시 OFFSET 없이 post_id < cursor_id 조건으로 일정한 속도 유지
+                if cursor_id is not None and cursor_id > 0:
+                    fetch_where_sql = f"{where_sql} AND post_id < %s" if where_sql else "WHERE post_id < %s"
+                    query = f"""
+                        SELECT post_id, gallery_id, title, nickname, author_code, created_at
+                        FROM dc_posts
+                        {fetch_where_sql}
+                        ORDER BY post_id DESC
+                        LIMIT %s
+                    """
+                    cur.execute(query, params + [cursor_id, page_size + 1])
+                else:
+                    query = f"""
+                        SELECT post_id, gallery_id, title, nickname, author_code, created_at
+                        FROM dc_posts
+                        {where_sql}
+                        ORDER BY post_id DESC
+                        LIMIT %s OFFSET %s
+                    """
+                    cur.execute(query, params + [page_size + 1, offset])
+
                 fetched = cur.fetchall()
                 has_next = len(fetched) > page_size
                 rows = fetched[:page_size]
+                if has_next and rows:
+                    next_cursor = rows[-1][0]
 
-                if page == 1:
+                if page == 1 and cursor_id is None:
                     if not has_next:
                         total_count = len(rows)
                     else:
@@ -474,7 +489,8 @@ def execute_search(
             "elapsed_ms": elapsed_ms,
             "error_msg": error_msg,
             "page": page,
-            "has_next": has_next
+            "has_next": has_next,
+            "next_cursor": next_cursor
         }
 
     return {
@@ -483,7 +499,8 @@ def execute_search(
         "elapsed_ms": elapsed_ms,
         "error_msg": error_msg,
         "page": page,
-        "has_next": False
+        "has_next": False,
+        "next_cursor": None
     }
 
 KST = timezone(timedelta(hours=9))
@@ -610,7 +627,8 @@ def index(
             "db_total_posts": db_total_posts,
             "recent_topics": recent_topics,
             "page": 1,
-            "has_next": search_data["has_next"]
+            "has_next": search_data["has_next"],
+            "next_cursor": search_data["next_cursor"]
         }
     )
 
@@ -716,13 +734,14 @@ def api_search(
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
-    exact: Optional[str] = Query(None)
+    exact: Optional[str] = Query(None),
+    cursor_id: Optional[int] = Query(None)
 ):
-    """무한 스크롤 및 API용 검색 엔드포인트"""
+    """무한 스크롤 및 API용 검색 엔드포인트 (커서 기반 지원)"""
     is_exact = str(exact or "").lower() in ("1", "true", "on", "yes")
     return execute_search(
         q=q, target=target, sub_q=sub_q, sub_target=sub_target,
-        period=period, start_date=start_date, end_date=end_date, page=page, exact=is_exact
+        period=period, start_date=start_date, end_date=end_date, page=page, exact=is_exact, cursor_id=cursor_id
     )
 
 

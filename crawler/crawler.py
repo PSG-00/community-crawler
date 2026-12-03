@@ -98,7 +98,7 @@ def fetch_post_content(gallery_id, post_id):
     return text.strip()
 
 def save_metadata_batch(records):
-    """100건 단위 초고속 배치 저장"""
+    """100건 단위 초고속 배치 저장 + 영구 작성자 프로필/닉네임 이력 갱신"""
     if not records:
         return 0
     query = """
@@ -110,6 +110,62 @@ def save_metadata_batch(records):
         with conn.cursor() as cur:
             execute_values(cur, query, records)
             count = cur.rowcount
+
+            if count > 0:
+                prof_map = {}
+                nick_map = {}
+                for r in records:
+                    _, _, _, _, nick, acode, dt = r
+                    if not acode or not dt:
+                        continue
+                    nick_clean = (nick or "ㅇㅇ").strip()[:100]
+                    cur_p = prof_map.get(acode)
+                    if not cur_p:
+                        prof_map[acode] = [nick_clean, dt, dt, 1]
+                    else:
+                        if dt < cur_p[1]:
+                            cur_p[1] = dt
+                        if dt >= cur_p[2]:
+                            cur_p[2] = dt
+                            cur_p[0] = nick_clean
+                        cur_p[3] += 1
+
+                    if nick_clean:
+                        nk = (acode, nick_clean)
+                        cur_n = nick_map.get(nk)
+                        if not cur_n:
+                            nick_map[nk] = [dt, dt, 1]
+                        else:
+                            if dt < cur_n[0]:
+                                cur_n[0] = dt
+                            if dt > cur_n[1]:
+                                cur_n[1] = dt
+                            cur_n[2] += 1
+
+                if prof_map:
+                    prof_rows = [(ac, v[0], v[1], v[2], v[3]) for ac, v in prof_map.items()]
+                    execute_values(cur, """
+                        INSERT INTO author_profiles (author_code, latest_nickname, first_post_at, last_post_at, total_posts_seen, updated_at)
+                        VALUES %s
+                        ON CONFLICT (author_code) DO UPDATE SET
+                            latest_nickname = CASE WHEN EXCLUDED.last_post_at >= COALESCE(author_profiles.last_post_at, EXCLUDED.last_post_at)
+                                                   THEN EXCLUDED.latest_nickname ELSE author_profiles.latest_nickname END,
+                            first_post_at = LEAST(COALESCE(author_profiles.first_post_at, EXCLUDED.first_post_at), EXCLUDED.first_post_at),
+                            last_post_at = GREATEST(COALESCE(author_profiles.last_post_at, EXCLUDED.last_post_at), EXCLUDED.last_post_at),
+                            total_posts_seen = author_profiles.total_posts_seen + EXCLUDED.total_posts_seen,
+                            updated_at = NOW();
+                    """, prof_rows, template="(%s, %s, %s, %s, %s, NOW())")
+
+                if nick_map:
+                    nick_rows = [(ac, nk, v[0], v[1], v[2]) for (ac, nk), v in nick_map.items()]
+                    execute_values(cur, """
+                        INSERT INTO author_nickname_history (author_code, nickname, first_seen_at, last_seen_at, post_count)
+                        VALUES %s
+                        ON CONFLICT (author_code, nickname) DO UPDATE SET
+                            first_seen_at = LEAST(author_nickname_history.first_seen_at, EXCLUDED.first_seen_at),
+                            last_seen_at = GREATEST(author_nickname_history.last_seen_at, EXCLUDED.last_seen_at),
+                            post_count = author_nickname_history.post_count + EXCLUDED.post_count;
+                    """, nick_rows)
         conn.commit()
     return count
 

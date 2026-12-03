@@ -1583,13 +1583,13 @@
                     return `
                     <div class="rounded-xl border ${st.card} p-3 shadow-2xs flex flex-col justify-between gap-2 transition hover:shadow-sm">
                         <div class="flex items-start justify-between gap-2">
-                            <div class="min-w-0">
+                            <button type="button" onclick="openAuthorProfile('${escapeHtml(it.author_code)}')" class="min-w-0 text-left group cursor-pointer" title="작성자 프로필 및 닉네임 변경 이력 보기">
                                 <div class="flex items-center gap-1.5">
                                     <span class="w-2.5 h-2.5 rounded-full ${st.dot} shrink-0"></span>
-                                    <span class="font-extrabold text-sm text-slate-900 truncate">${escapeHtml(it.nickname)}</span>
+                                    <span class="font-extrabold text-sm text-slate-900 group-hover:text-indigo-600 group-hover:underline truncate">${escapeHtml(it.nickname)}</span>
                                 </div>
                                 <div class="font-mono text-xs text-slate-500 mt-0.5 truncate">(${escapeHtml(it.author_code)})</div>
-                            </div>
+                            </button>
                             <span class="shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-md border ${st.badge} whitespace-nowrap">
                                 ${escapeHtml(it.inactive_label)}
                             </span>
@@ -1630,6 +1630,108 @@
             }, { rootMargin: '250px' });
             actObserver.observe(activitySentinel);
         }
+
+        // ================= 영구 작성자 프로필 모달 =================
+        async function openAuthorProfile(authorCode) {
+            const modal = document.getElementById('authorProfileModal');
+            const body = document.getElementById('authorProfileBody');
+            if (!modal || !body) return;
+
+            modal.classList.remove('hidden');
+            body.innerHTML = `<div class="py-12 text-center text-slate-400 text-sm"><i class="fa-solid fa-spinner fa-spin mr-1.5 text-indigo-500"></i>프로필을 불러오는 중...</div>`;
+
+            try {
+                const res = await fetch(`/api/admin/author-profile/${encodeURIComponent(authorCode)}`);
+                if (!res.ok) throw new Error('Failed');
+                const p = await res.json();
+
+                const badgeMap = {
+                    active: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                    warn3: 'bg-amber-100 text-amber-800 border-amber-300',
+                    danger7: 'bg-rose-100 text-rose-700 border-rose-300',
+                    dormant30: 'bg-slate-200 text-slate-600 border-slate-300'
+                };
+                const bCls = badgeMap[p.status] || badgeMap.active;
+
+                const nicksHtml = (p.nicknames || []).map(n => `
+                    <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${n.is_current ? 'bg-indigo-50/70 border-indigo-200' : 'bg-slate-50 border-slate-200/70'} text-xs">
+                        <div class="flex items-center gap-1.5 min-w-0">
+                            ${n.is_current ? '<span class="text-[10px] bg-indigo-600 text-white px-1.5 py-0.5 rounded font-bold shrink-0">현재</span>' : '<span class="text-[10px] bg-slate-200 text-slate-600 px-1.5 py-0.5 rounded font-semibold shrink-0">이전</span>'}
+                            <span class="font-bold text-slate-900 truncate">${escapeHtml(n.nickname)}</span>
+                        </div>
+                        <div class="text-[11px] text-slate-500 font-mono shrink-0">
+                            ${escapeHtml(n.first_seen.slice(2, 10))} ~ ${escapeHtml(n.last_seen.slice(2, 10))} · <b>${n.post_count}</b>건
+                        </div>
+                    </div>
+                `).join('') || '<div class="text-xs text-slate-400">닉네임 이력이 없습니다.</div>';
+
+                const recentHtml = (p.recent_posts || []).map(r => `
+                    <div class="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-slate-100 last:border-0">
+                        <span class="text-slate-800 truncate">${escapeHtml(r.title)}</span>
+                        <span class="text-[11px] text-slate-400 font-mono shrink-0">${escapeHtml(r.created_at)}</span>
+                    </div>
+                `).join('') || '<div class="text-xs text-slate-400">최근 90일 내 작성 글이 없습니다.</div>';
+
+                body.innerHTML = `
+                    <div class="flex items-start justify-between gap-3 pb-3 border-b border-slate-200">
+                        <div class="min-w-0">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <h3 class="text-base sm:text-lg font-extrabold text-slate-900">${escapeHtml(p.latest_nickname)}</h3>
+                                <span class="text-[11px] font-bold px-2 py-0.5 rounded-md border ${bCls}">${escapeHtml(p.inactive_label)}</span>
+                            </div>
+                            <div class="font-mono text-xs text-slate-500 mt-0.5">식별코드: ${escapeHtml(p.author_code)}</div>
+                        </div>
+                        <button type="button" onclick="closeAuthorProfile()" class="text-slate-400 hover:text-slate-700 p-1 cursor-pointer">
+                            <i class="fa-solid fa-xmark text-lg"></i>
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2.5 my-3">
+                        <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+                            <div class="text-[11px] text-slate-500">최초 글 작성일 (영구 보존)</div>
+                            <div class="text-xs sm:text-sm font-bold text-slate-900 font-mono mt-0.5">${escapeHtml(p.first_post_at)}</div>
+                        </div>
+                        <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+                            <div class="text-[11px] text-slate-500">마지막(최근) 글 작성일</div>
+                            <div class="text-xs sm:text-sm font-bold text-indigo-700 font-mono mt-0.5">${escapeHtml(p.last_post_at)}</div>
+                        </div>
+                        <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+                            <div class="text-[11px] text-slate-500">누적 작성 글 (90일 / 전체)</div>
+                            <div class="text-xs sm:text-sm font-bold text-slate-900 font-mono mt-0.5">${p.total_posts_90d.toLocaleString()}건 / ${p.total_posts_seen.toLocaleString()}건</div>
+                        </div>
+                        <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+                            <div class="text-[11px] text-slate-500">사용한 닉네임 수</div>
+                            <div class="text-xs sm:text-sm font-bold text-slate-900 font-mono mt-0.5">${(p.nicknames || []).length}개</div>
+                        </div>
+                    </div>
+
+                    <div class="space-y-1.5 mb-3">
+                        <div class="text-xs font-bold text-slate-700">🏷️ 닉네임 변경 이력</div>
+                        <div class="space-y-1.5 max-h-44 overflow-y-auto pr-1">${nicksHtml}</div>
+                    </div>
+
+                    <div class="space-y-1.5 mb-4">
+                        <div class="text-xs font-bold text-slate-700">📝 최근 작성 글 (5건)</div>
+                        <div class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5">${recentHtml}</div>
+                    </div>
+
+                    <div class="flex justify-end gap-2">
+                        <a href="/?q=${encodeURIComponent(p.author_code)}&target=code" target="_blank"
+                           class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-4 py-2 rounded-xl transition flex items-center gap-1.5">
+                            <span>이 식별코드 글 전체 검색</span>
+                            <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+                        </a>
+                    </div>
+                `;
+            } catch (err) {
+                body.innerHTML = `<div class="py-10 text-center text-rose-500 text-sm">프로필을 불러오지 못했습니다.</div>`;
+            }
+        }
+
+        function closeAuthorProfile() {
+            const modal = document.getElementById('authorProfileModal');
+            if (modal) modal.classList.add('hidden');
+        }
         </script>
 
     <!-- 검정색 토스트 알림 팝업 -->
@@ -1637,6 +1739,11 @@
         <div class="bg-slate-900/95 text-white text-xs sm:text-sm font-semibold px-4 py-2.5 rounded-full shadow-2xl flex items-center gap-2.5 border border-slate-700/80 backdrop-blur-sm">
             <span id="toastIcon"></span>
             <span id="toastMsg"></span>
+        </div>
+    </div>
+    <!-- 작성자 영구 프로필 모달 -->
+    <div id="authorProfileModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4" onclick="if (event.target === this) closeAuthorProfile()">
+        <div id="authorProfileBody" class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-4 sm:p-5 max-h-[90vh] overflow-y-auto">
         </div>
     </div>
 </body>

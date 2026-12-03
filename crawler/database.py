@@ -146,10 +146,67 @@ def init_db():
     );
     ALTER TABLE site_daily_visitors ADD COLUMN IF NOT EXISTS country VARCHAR(16) NOT NULL DEFAULT '';
     CREATE INDEX IF NOT EXISTS idx_site_daily_visitors_date_seen ON site_daily_visitors (stat_date DESC, last_seen_at DESC);
+
+    -- 90일 보관 정책과 분리된 영구 작성자(식별코드) 프로필 & 닉네임 이력 테이블
+    CREATE TABLE IF NOT EXISTS author_profiles (
+        author_code VARCHAR(50) PRIMARY KEY,
+        latest_nickname VARCHAR(100) NOT NULL DEFAULT 'ㅇㅇ',
+        first_post_at TIMESTAMP WITHOUT TIME ZONE,
+        last_post_at TIMESTAMP WITHOUT TIME ZONE,
+        total_posts_seen INTEGER NOT NULL DEFAULT 0,
+        updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS author_nickname_history (
+        author_code VARCHAR(50) NOT NULL,
+        nickname VARCHAR(100) NOT NULL,
+        first_seen_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
+        last_seen_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
+        post_count INTEGER NOT NULL DEFAULT 1,
+        PRIMARY KEY (author_code, nickname)
+    );
+    CREATE INDEX IF NOT EXISTS idx_author_nick_hist_code ON author_nickname_history (author_code, last_seen_at DESC);
     """
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(create_table_query)
+            cur.execute("SELECT 1 FROM author_profiles LIMIT 1")
+            if cur.fetchone() is None:
+                print("⏳ author_profiles 초기 백필 진행 중...")
+                cur.execute("""
+                    INSERT INTO author_profiles (author_code, latest_nickname, first_post_at, last_post_at, total_posts_seen, updated_at)
+                    SELECT
+                        author_code,
+                        COALESCE((ARRAY_AGG(nickname ORDER BY created_at DESC))[1], 'ㅇㅇ'),
+                        MIN(created_at),
+                        MAX(created_at),
+                        COUNT(*),
+                        NOW()
+                    FROM dc_posts
+                    WHERE gallery_id = 'rescene1'
+                      AND author_code IS NOT NULL
+                      AND author_code != ''
+                    GROUP BY author_code
+                    ON CONFLICT (author_code) DO NOTHING
+                """)
+                cur.execute("""
+                    INSERT INTO author_nickname_history (author_code, nickname, first_seen_at, last_seen_at, post_count)
+                    SELECT
+                        author_code,
+                        nickname,
+                        MIN(created_at),
+                        MAX(created_at),
+                        COUNT(*)
+                    FROM dc_posts
+                    WHERE gallery_id = 'rescene1'
+                      AND author_code IS NOT NULL
+                      AND author_code != ''
+                      AND nickname IS NOT NULL
+                      AND nickname != ''
+                    GROUP BY author_code, nickname
+                    ON CONFLICT (author_code, nickname) DO NOTHING
+                """)
+                print("✅ author_profiles 초기 백필 완료!")
         conn.commit()
     print("✅ DB 테이블 및 pg_bigm 인덱스 초기화 완료!")
 

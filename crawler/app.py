@@ -1366,6 +1366,134 @@ def admin_author_activity(
     }
 
 
+@app.get("/api/admin/author-profile/{author_code}")
+def admin_author_profile(request: Request, author_code: str):
+    """관리자 전용: 영구 보존 작성자 프로필(최초/최근 작성일, 역대 닉네임 이력, 최근 글) 조회"""
+    if not verify_admin(request):
+        raise HTTPException(status_code=401, detail="관리자 인증이 필요합니다.")
+
+    acode = (author_code or "").strip()
+    if not acode:
+        raise HTTPException(status_code=400, detail="author_code가 필요합니다.")
+
+    now_naive = datetime.now(KST).replace(tzinfo=None)
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT latest_nickname, first_post_at, last_post_at, total_posts_seen
+                FROM author_profiles
+                WHERE author_code = %s
+            """, (acode,))
+            prof = cur.fetchone()
+
+            # 현재 90일 내 dc_posts 통계 및 최근 글 5건 조회
+            cur.execute("""
+                SELECT COUNT(*), MIN(created_at), MAX(created_at)
+                FROM dc_posts
+                WHERE gallery_id = 'rescene1' AND author_code = %s AND is_deleted = FALSE
+            """, (acode,))
+            cnt_90d, min_90d, max_90d = cur.fetchone()
+
+            cur.execute("""
+                SELECT post_id, title, nickname, created_at
+                FROM dc_posts
+                WHERE gallery_id = 'rescene1' AND author_code = %s AND is_deleted = FALSE
+                ORDER BY created_at DESC
+                LIMIT 5
+            """, (acode,))
+            recent_rows = cur.fetchall()
+
+            cur.execute("""
+                SELECT nickname, first_seen_at, last_seen_at, post_count
+                FROM author_nickname_history
+                WHERE author_code = %s
+                ORDER BY last_seen_at DESC, post_count DESC
+            """, (acode,))
+            nick_rows = cur.fetchall()
+
+            # 혹시 프로필/닉네임 이력이 아직 없으면 dc_posts에서 즉시 보충
+            if not prof and cnt_90d > 0:
+                latest_nick = recent_rows[0][2] if recent_rows else "ㅇㅇ"
+                cur.execute("""
+                    INSERT INTO author_profiles (author_code, latest_nickname, first_post_at, last_post_at, total_posts_seen, updated_at)
+                    VALUES (%s, %s, %s, %s, %s, NOW())
+                    ON CONFLICT (author_code) DO NOTHING
+                """, (acode, latest_nick, min_90d, max_90d, cnt_90d))
+                cur.execute("""
+                    INSERT INTO author_nickname_history (author_code, nickname, first_seen_at, last_seen_at, post_count)
+                    SELECT author_code, nickname, MIN(created_at), MAX(created_at), COUNT(*)
+                    FROM dc_posts
+                    WHERE gallery_id = 'rescene1' AND author_code = %s AND nickname IS NOT NULL AND nickname != ''
+                    GROUP BY author_code, nickname
+                    ON CONFLICT (author_code, nickname) DO NOTHING
+                """, (acode,))
+                conn.commit()
+                prof = (latest_nick, min_90d, max_90d, cnt_90d)
+                cur.execute("""
+                    SELECT nickname, first_seen_at, last_seen_at, post_count
+                    FROM author_nickname_history
+                    WHERE author_code = %s
+                    ORDER BY last_seen_at DESC, post_count DESC
+                """, (acode,))
+                nick_rows = cur.fetchall()
+
+    if not prof and cnt_90d == 0:
+        raise HTTPException(status_code=404, detail="해당 식별코드의 기록을 찾을 수 없습니다.")
+
+    latest_nick = (prof[0] if prof else None) or (recent_rows[0][2] if recent_rows else "ㅇㅇ")
+    first_at = prof[1] if prof else min_90d
+    last_at = max(d for d in [prof[2] if prof else None, max_90d] if d is not None) if ((prof and prof[2]) or max_90d) else None
+    total_seen = max(prof[3] if prof else 0, cnt_90d or 0)
+
+    d_val = max(0.0, (now_naive - last_at).total_seconds() / 86400.0) if last_at else 999.0
+    d_int = int(d_val)
+    if d_val < 3:
+        st = "active"
+    elif d_val < 7:
+        st = "warn3"
+    elif d_val < 30:
+        st = "danger7"
+    else:
+        st = "dormant30"
+
+    if d_int == 0:
+        hrs = int(d_val * 24)
+        inact_label = f"{hrs}시간 전" if hrs > 0 else "방금 전"
+    else:
+        inact_label = f"{d_int}일 미작성"
+
+    nicknames = []
+    for idx, (nk, f_dt, l_dt, n_cnt) in enumerate(nick_rows):
+        nicknames.append({
+            "nickname": nk,
+            "is_current": (idx == 0 or nk == latest_nick),
+            "first_seen": f_dt.strftime("%Y-%m-%d %H:%M") if f_dt else "",
+            "last_seen": l_dt.strftime("%Y-%m-%d %H:%M") if l_dt else "",
+            "post_count": n_cnt,
+        })
+
+    recent_posts = [{
+        "post_id": r[0],
+        "title": r[1],
+        "nickname": r[2] or "ㅇㅇ",
+        "created_at": r[3].strftime("%m/%d %H:%M") if r[3] else "",
+    } for r in recent_rows]
+
+    return {
+        "author_code": acode,
+        "latest_nickname": latest_nick,
+        "is_ip": bool(re.match(r"^\d+\.\d+", acode)),
+        "first_post_at": first_at.strftime("%Y-%m-%d %H:%M") if first_at else "-",
+        "last_post_at": last_at.strftime("%Y-%m-%d %H:%M") if last_at else "-",
+        "inactive_label": inact_label,
+        "status": st,
+        "total_posts_90d": cnt_90d or 0,
+        "total_posts_seen": total_seen,
+        "nicknames": nicknames,
+        "recent_posts": recent_posts,
+    }
+
+
 @app.get("/api/admin/author-code-words")
 def admin_author_code_words(request: Request):
     """관리자 전용: 저장된 식별코드 중 '영문 단어 + 숫자 4자리' 형식에서 영문 단어 부분만 집계(삭제글 포함)"""

@@ -174,73 +174,7 @@ def init_db():
     """
     with get_db() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT pg_advisory_lock(91827364)")
             cur.execute(create_table_query)
-            cur.execute("SELECT 1 FROM author_nickname_sessions LIMIT 1")
-            if cur.fetchone() is None:
-                cur.execute("TRUNCATE author_profiles, author_nickname_sessions")
-                print("⏳ author_profiles 초기 백필 진행 중...")
-                cur.execute("""
-                    INSERT INTO author_profiles (author_code, latest_nickname, first_post_at, first_post_id, first_post_title, last_post_at, total_posts_seen, updated_at)
-                    SELECT
-                        author_code,
-                        COALESCE((ARRAY_AGG(nickname ORDER BY created_at DESC))[1], 'ㅇㅇ'),
-                        MIN(created_at),
-                        (ARRAY_AGG(post_id ORDER BY created_at ASC, post_id ASC))[1],
-                        COALESCE((ARRAY_AGG(title ORDER BY created_at ASC, post_id ASC))[1], ''),
-                        MAX(created_at),
-                        COUNT(*),
-                        NOW()
-                    FROM dc_posts
-                    WHERE gallery_id = 'rescene1'
-                      AND author_code IS NOT NULL
-                      AND author_code != ''
-                    GROUP BY author_code
-                    ON CONFLICT (author_code) DO NOTHING
-                """)
-            else:
-                cur.execute("""
-                    UPDATE author_profiles ap
-                    SET first_post_id = sub.pid,
-                        first_post_title = sub.tit
-                    FROM (
-                        SELECT DISTINCT ON (author_code) author_code, post_id AS pid, title AS tit
-                        FROM dc_posts
-                        WHERE gallery_id = 'rescene1' AND author_code IS NOT NULL AND author_code != ''
-                        ORDER BY author_code, created_at ASC, post_id ASC
-                    ) sub
-                    WHERE ap.author_code = sub.author_code
-                      AND ap.first_post_id IS NULL;
-                """)
-                cur.execute("""
-                    WITH ordered AS (
-                        SELECT
-                            author_code,
-                            nickname,
-                            created_at,
-                            post_id,
-                            CASE WHEN LAG(nickname) OVER (PARTITION BY author_code ORDER BY created_at ASC, post_id ASC) = nickname THEN 0 ELSE 1 END AS is_new
-                        FROM dc_posts
-                        WHERE gallery_id = 'rescene1'
-                          AND author_code IS NOT NULL
-                          AND author_code != ''
-                          AND nickname IS NOT NULL
-                          AND nickname != ''
-                    ),
-                    grouped AS (
-                        SELECT
-                            author_code,
-                            nickname,
-                            created_at,
-                            SUM(is_new) OVER (PARTITION BY author_code ORDER BY created_at ASC, post_id ASC) AS grp
-                        FROM ordered
-                    )
-                    INSERT INTO author_nickname_sessions (author_code, nickname, first_seen_at, last_seen_at, post_count)
-                    SELECT author_code, nickname, MIN(created_at), MAX(created_at), COUNT(*)
-                    FROM grouped
-                    GROUP BY author_code, grp, nickname
-                """)
-                print("✅ author_profiles 초기 백필 완료!")
         conn.commit()
     print("✅ DB 테이블 및 pg_bigm 인덱스 초기화 완료!")
 

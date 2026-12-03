@@ -174,9 +174,11 @@ def init_db():
     """
     with get_db() as conn:
         with conn.cursor() as cur:
+            cur.execute("SELECT pg_advisory_lock(91827364)")
             cur.execute(create_table_query)
-            cur.execute("SELECT 1 FROM author_profiles LIMIT 1")
+            cur.execute("SELECT 1 FROM author_nickname_sessions LIMIT 1")
             if cur.fetchone() is None:
+                cur.execute("TRUNCATE author_profiles, author_nickname_sessions")
                 print("⏳ author_profiles 초기 백필 진행 중...")
                 cur.execute("""
                     INSERT INTO author_profiles (author_code, latest_nickname, first_post_at, first_post_id, first_post_title, last_post_at, total_posts_seen, updated_at)

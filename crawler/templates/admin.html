@@ -1501,20 +1501,27 @@
             }).join('');
         }
 
-        // ================= 90일 식별코드 활동 맵 (무한 스크롤) =================
-        let activityStatus = 'all';
+        // ================= 식별코드 활동 맵 (다중 상태 필터 & 무한 스크롤) =================
+        let activityStatuses = new Set();
         let activityPage = 1;
         let activityHasNext = false;
         let activityLoading = false;
 
         function setActivityStatus(st) {
-            activityStatus = st;
+            if (st === 'all') {
+                activityStatuses.clear();
+            } else {
+                if (activityStatuses.has(st)) activityStatuses.delete(st);
+                else activityStatuses.add(st);
+            }
+
+            const isAll = activityStatuses.size === 0;
+            const ringMap = { all: 'ring-slate-800', active: 'ring-emerald-600', warn3: 'ring-amber-500', danger7: 'ring-rose-600', dormant30: 'ring-slate-500' };
             ['all', 'active', 'warn3', 'danger7', 'dormant30'].forEach(k => {
                 const btn = document.getElementById(`actStatBtn_${k}`);
                 if (!btn) return;
                 btn.classList.remove('ring-2', 'ring-slate-800', 'ring-emerald-600', 'ring-amber-500', 'ring-rose-600', 'ring-slate-500');
-                if (k === st) {
-                    const ringMap = { all: 'ring-slate-800', active: 'ring-emerald-600', warn3: 'ring-amber-500', danger7: 'ring-rose-600', dormant30: 'ring-slate-500' };
+                if ((k === 'all' && isAll) || (k !== 'all' && activityStatuses.has(k))) {
                     btn.classList.add('ring-2', ringMap[k]);
                 }
             });
@@ -1553,7 +1560,7 @@
             try {
                 const params = new URLSearchParams({
                     q: q,
-                    status: activityStatus,
+                    status: activityStatuses.size > 0 ? Array.from(activityStatuses).join(',') : 'all',
                     kind: kind,
                     min_posts: minPosts,
                     sort: sort,

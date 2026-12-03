@@ -1291,6 +1291,8 @@ def admin_author_activity(
     keyword = (q or "").strip()
     terms, op = parse_search_terms(keyword) if keyword else ([], "AND")
     terms_l = [t.lower() for t in terms if t]
+    allowed_statuses = {s.strip() for s in (status or "all").split(",") if s.strip()}
+    filter_by_status = bool(allowed_statuses) and ("all" not in allowed_statuses)
 
     filtered_base = []
     s_active = s_warn3 = s_danger7 = s_dormant30 = 0
@@ -1324,7 +1326,7 @@ def admin_author_activity(
             st = "dormant30"
             s_dormant30 += 1
 
-        if status != "all" and st != status:
+        if filter_by_status and st not in allowed_statuses:
             continue
 
         filtered_base.append((r, d_val, st))

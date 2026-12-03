@@ -171,7 +171,7 @@
                 <button type="button" id="adminTabActivity" onclick="switchAdminTab('activity')"
                         class="px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-800 cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0">
                     <i class="fa-solid fa-users-viewfinder text-indigo-500"></i>
-                    <span>🧭 활동 맵 (90일)</span>
+                    <span>🧭 활동 맵</span>
                 </button>
                 <button type="button" id="adminTabWebhooks" onclick="switchAdminTab('webhooks')"
                         class="px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-800 cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0">
@@ -475,7 +475,7 @@
                     <div>
                         <h3 class="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-1.5">
                             <i class="fa-solid fa-users-viewfinder text-indigo-600"></i>
-                            <span>식별코드 활동 맵 (최근 90일 기준)</span>
+                            <span>식별코드 활동 맵 (전 기간 / 최근 90일)</span>
                         </h3>
                         <p class="text-xs text-slate-500 mt-0.5">
                             최근 글 작성일 기준으로 <b>🟢 활동중(&lt;3일)</b> · <b class="text-amber-600">🟠 3일+ 미작성</b> · <b class="text-rose-600">🔴 7일+ 미작성</b> · <b class="text-slate-500">⚫ 30일+ 미작성</b> 상태로 구분합니다.
@@ -518,11 +518,17 @@
                 </div>
 
                 <!-- 검색 및 상세 필터 -->
-                <form onsubmit="searchActivityMap(event)" class="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-slate-100">
-                    <div class="sm:col-span-5 flex gap-1.5">
+                <form onsubmit="searchActivityMap(event)" class="grid grid-cols-2 sm:grid-cols-12 gap-2 pt-2 border-t border-slate-100">
+                    <div class="col-span-2 sm:col-span-4 flex gap-1.5">
                         <input type="text" id="actSearchInput" placeholder="식별코드 또는 닉네임 (쉼표 , 로 여러명 OR 검색)"
                                class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:border-indigo-600">
                         <button type="submit" class="bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs px-3.5 py-2 rounded-xl cursor-pointer shrink-0">검색</button>
+                    </div>
+                    <div class="sm:col-span-2">
+                        <select id="actDaysSelect" onchange="loadActivityMap(1, false)" class="w-full px-2.5 py-2 rounded-xl border border-indigo-200 text-xs bg-indigo-50/70 font-bold text-indigo-800">
+                            <option value="0" selected>전체 기간</option>
+                            <option value="90">최근 90일</option>
+                        </select>
                     </div>
                     <div class="sm:col-span-2">
                         <select id="actKindSelect" onchange="loadActivityMap(1, false)" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs bg-slate-50 font-semibold text-slate-700">
@@ -539,7 +545,7 @@
                             <option value="30">글 30건 이상</option>
                         </select>
                     </div>
-                    <div class="sm:col-span-3">
+                    <div class="col-span-2 sm:col-span-2">
                         <select id="actSortSelect" onchange="loadActivityMap(1, false)" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs bg-slate-50 font-semibold text-slate-700">
                             <option value="posts_desc">작성글 많은순</option>
                             <option value="recent_desc">최근 활동순</option>
@@ -1537,6 +1543,7 @@
             }
 
             const q = (document.getElementById('actSearchInput')?.value || '').trim();
+            const days = document.getElementById('actDaysSelect')?.value ?? '0';
             const kind = document.getElementById('actKindSelect')?.value || 'fixed';
             const minPosts = document.getElementById('actMinPostsSelect')?.value || '5';
             const sort = document.getElementById('actSortSelect')?.value || 'posts_desc';
@@ -1548,7 +1555,7 @@
                     kind: kind,
                     min_posts: minPosts,
                     sort: sort,
-                    days: 90,
+                    days: days,
                     page: page,
                     refresh: refresh ? 1 : 0
                 });

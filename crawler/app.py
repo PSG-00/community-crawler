@@ -1209,33 +1209,45 @@ def admin_top_authors(request: Request, days: int = Query(0, ge=0, le=90)):
 _ACTIVITY_BASE_CACHE = {}
 
 
-def _get_activity_base_rows(days: int, force_refresh: bool = False):
-    """최근 N일간 모든 author_code 집계를 1회만 조회해 90초간 메모리 캐싱"""
+def _get_activity_base_rows(days: int = 0, force_refresh: bool = False):
+    """식별코드 활동 맵 집계 (days=0이면 영구 author_profiles 전 기간, days>0이면 최근 N일 dc_posts) 90초 메모리 캐싱"""
     now_ts = time.time()
     cached = _ACTIVITY_BASE_CACHE.get(days)
     if cached and not force_refresh and (now_ts - cached["ts"]) < 90:
         return cached["rows"]
 
-    now_naive = datetime.now(KST).replace(tzinfo=None)
-    cutoff_dt = now_naive - timedelta(days=days)
-
     with get_db() as conn:
         with conn.cursor() as cur:
-            cur.execute("""
-                SELECT
-                    author_code,
-                    COALESCE((ARRAY_AGG(nickname ORDER BY created_at DESC))[1], 'ㅇㅇ') AS main_nickname,
-                    COUNT(*) AS post_count,
-                    MAX(created_at) AS last_active,
-                    MIN(created_at) AS first_active
-                FROM dc_posts
-                WHERE gallery_id = 'rescene1'
-                  AND is_deleted = FALSE
-                  AND author_code IS NOT NULL
-                  AND author_code != ''
-                  AND created_at >= %s
-                GROUP BY author_code
-            """, (cutoff_dt,))
+            if days == 0:
+                cur.execute("""
+                    SELECT
+                        author_code,
+                        latest_nickname,
+                        total_posts_seen,
+                        last_post_at,
+                        first_post_at
+                    FROM author_profiles
+                    WHERE author_code IS NOT NULL
+                      AND author_code != ''
+                """)
+            else:
+                now_naive = datetime.now(KST).replace(tzinfo=None)
+                cutoff_dt = now_naive - timedelta(days=days)
+                cur.execute("""
+                    SELECT
+                        author_code,
+                        COALESCE((ARRAY_AGG(nickname ORDER BY created_at DESC))[1], 'ㅇㅇ') AS main_nickname,
+                        COUNT(*) AS post_count,
+                        MAX(created_at) AS last_active,
+                        MIN(created_at) AS first_active
+                    FROM dc_posts
+                    WHERE gallery_id = 'rescene1'
+                      AND is_deleted = FALSE
+                      AND author_code IS NOT NULL
+                      AND author_code != ''
+                      AND created_at >= %s
+                    GROUP BY author_code
+                """, (cutoff_dt,))
             raw_rows = cur.fetchall()
 
     parsed = []
@@ -1264,7 +1276,7 @@ def admin_author_activity(
     kind: str = Query("fixed"),
     min_posts: int = Query(1, ge=1, le=500),
     sort: str = Query("posts_desc"),
-    days: int = Query(90, ge=7, le=180),
+    days: int = Query(0, ge=0, le=365),
     page: int = Query(1, ge=1),
     page_size: int = Query(60, ge=12, le=120),
     refresh: int = Query(0),

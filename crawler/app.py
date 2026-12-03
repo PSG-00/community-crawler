@@ -1135,6 +1135,160 @@ def admin_top_authors(request: Request, days: int = Query(0, ge=0, le=90)):
     return {"top_authors": top_authors, "days": days}
 
 
+@app.get("/api/admin/author-activity")
+def admin_author_activity(
+    request: Request,
+    q: Optional[str] = Query(None),
+    status: str = Query("all"),
+    kind: str = Query("fixed"),
+    min_posts: int = Query(1, ge=1, le=500),
+    sort: str = Query("posts_desc"),
+    days: int = Query(90, ge=7, le=180),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(60, ge=12, le=120),
+):
+    """관리자 전용: 90일 식별코드별 활동 맵 (3일 주황 / 7일 빨강 / 30일 회색 미작성 포인트)"""
+    if not verify_admin(request):
+        raise HTTPException(status_code=401, detail="관리자 인증이 필요합니다.")
+
+    now_naive = datetime.now(KST).replace(tzinfo=None)
+    cutoff_dt = now_naive - timedelta(days=days)
+    keyword = (q or "").strip()
+    offset = (page - 1) * page_size
+
+    where_clauses = [
+        "gallery_id = 'rescene1'",
+        "is_deleted = FALSE",
+        "author_code IS NOT NULL",
+        "author_code != ''",
+        "created_at >= %s",
+    ]
+    params = [cutoff_dt]
+
+    if kind == "fixed":
+        where_clauses.append("author_code !~ '^\\d+\\.\\d+'")
+    elif kind == "ip":
+        where_clauses.append("author_code ~ '^\\d+\\.\\d+'")
+
+    where_sql = "WHERE " + " AND ".join(where_clauses)
+
+    having_clauses = ["COUNT(*) >= %s"]
+    having_params = [min_posts]
+
+    if keyword:
+        having_clauses.append("(author_code ILIKE %s OR (ARRAY_AGG(nickname ORDER BY created_at DESC))[1] ILIKE %s)")
+        pat = f"%{keyword}%"
+        having_params.extend([pat, pat])
+
+    having_sql = "HAVING " + " AND ".join(having_clauses)
+
+    status_filter_sql = ""
+    if status == "active":
+        status_filter_sql = "WHERE inactive_days < 3"
+    elif status == "warn3":
+        status_filter_sql = "WHERE inactive_days >= 3 AND inactive_days < 7"
+    elif status == "danger7":
+        status_filter_sql = "WHERE inactive_days >= 7 AND inactive_days < 30"
+    elif status == "dormant30":
+        status_filter_sql = "WHERE inactive_days >= 30"
+
+    order_sql = "ORDER BY post_count DESC, last_active DESC"
+    if sort == "recent_desc":
+        order_sql = "ORDER BY last_active DESC, post_count DESC"
+    elif sort == "inactive_desc":
+        order_sql = "ORDER BY last_active ASC, post_count DESC"
+
+    cte_sql = f"""
+        WITH base AS (
+            SELECT
+                author_code,
+                COALESCE((ARRAY_AGG(nickname ORDER BY created_at DESC))[1], 'ㅇㅇ') AS main_nickname,
+                COUNT(*) AS post_count,
+                MAX(created_at) AS last_active,
+                MIN(created_at) AS first_active,
+                EXTRACT(EPOCH FROM (%s::timestamp - MAX(created_at))) / 86400.0 AS inactive_days
+            FROM dc_posts
+            {where_sql}
+            GROUP BY author_code
+            {having_sql}
+        )
+    """
+    cte_params = [now_naive] + params + having_params
+
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(cte_sql + """
+                SELECT
+                    COUNT(*),
+                    COUNT(*) FILTER (WHERE inactive_days < 3),
+                    COUNT(*) FILTER (WHERE inactive_days >= 3 AND inactive_days < 7),
+                    COUNT(*) FILTER (WHERE inactive_days >= 7 AND inactive_days < 30),
+                    COUNT(*) FILTER (WHERE inactive_days >= 30)
+                FROM base
+            """, cte_params)
+            s_total, s_active, s_warn3, s_danger7, s_dormant30 = cur.fetchone()
+
+            cur.execute(cte_sql + f"""
+                SELECT COUNT(*) FROM base {status_filter_sql}
+            """, cte_params)
+            filtered_total = cur.fetchone()[0]
+
+            cur.execute(cte_sql + f"""
+                SELECT author_code, main_nickname, post_count, last_active, first_active, inactive_days
+                FROM base
+                {status_filter_sql}
+                {order_sql}
+                LIMIT %s OFFSET %s
+            """, cte_params + [page_size, offset])
+            rows = cur.fetchall()
+
+    items = []
+    for acode, nick, cnt, last_dt, first_dt, inact_days in rows:
+        d_val = max(0.0, float(inact_days or 0.0))
+        d_int = int(d_val)
+        if d_val < 3:
+            st = "active"
+        elif d_val < 7:
+            st = "warn3"
+        elif d_val < 30:
+            st = "danger7"
+        else:
+            st = "dormant30"
+
+        if d_int == 0:
+            hrs = int(d_val * 24)
+            inact_label = f"{hrs}시간 전" if hrs > 0 else "방금 전"
+        else:
+            inact_label = f"{d_int}일 미작성"
+
+        items.append({
+            "author_code": acode,
+            "nickname": nick or "ㅇㅇ",
+            "is_ip": bool(re.match(r"^\d+\.\d+", acode)),
+            "post_count": cnt,
+            "last_active": last_dt.strftime("%Y-%m-%d %H:%M") if last_dt else "",
+            "first_active": first_dt.strftime("%m/%d") if first_dt else "",
+            "inactive_days": round(d_val, 1),
+            "inactive_label": inact_label,
+            "status": st,
+        })
+
+    return {
+        "days": days,
+        "summary": {
+            "total": s_total,
+            "active": s_active,
+            "warn3": s_warn3,
+            "danger7": s_danger7,
+            "dormant30": s_dormant30,
+        },
+        "items": items,
+        "total_count": filtered_total,
+        "page": page,
+        "has_next": (offset + page_size) < filtered_total,
+    }
+
+
 @app.get("/api/admin/author-code-words")
 def admin_author_code_words(request: Request):
     """관리자 전용: 저장된 식별코드 중 '영문 단어 + 숫자 4자리' 형식에서 영문 단어 부분만 집계(삭제글 포함)"""

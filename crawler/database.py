@@ -152,10 +152,14 @@ def init_db():
         author_code VARCHAR(50) PRIMARY KEY,
         latest_nickname VARCHAR(100) NOT NULL DEFAULT 'ㅇㅇ',
         first_post_at TIMESTAMP WITHOUT TIME ZONE,
+        first_post_id BIGINT,
+        first_post_title TEXT DEFAULT '',
         last_post_at TIMESTAMP WITHOUT TIME ZONE,
         total_posts_seen INTEGER NOT NULL DEFAULT 0,
         updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW()
     );
+    ALTER TABLE author_profiles ADD COLUMN IF NOT EXISTS first_post_id BIGINT;
+    ALTER TABLE author_profiles ADD COLUMN IF NOT EXISTS first_post_title TEXT DEFAULT '';
 
     CREATE TABLE IF NOT EXISTS author_nickname_history (
         author_code VARCHAR(50) NOT NULL,
@@ -174,11 +178,13 @@ def init_db():
             if cur.fetchone() is None:
                 print("⏳ author_profiles 초기 백필 진행 중...")
                 cur.execute("""
-                    INSERT INTO author_profiles (author_code, latest_nickname, first_post_at, last_post_at, total_posts_seen, updated_at)
+                    INSERT INTO author_profiles (author_code, latest_nickname, first_post_at, first_post_id, first_post_title, last_post_at, total_posts_seen, updated_at)
                     SELECT
                         author_code,
                         COALESCE((ARRAY_AGG(nickname ORDER BY created_at DESC))[1], 'ㅇㅇ'),
                         MIN(created_at),
+                        (ARRAY_AGG(post_id ORDER BY created_at ASC, post_id ASC))[1],
+                        COALESCE((ARRAY_AGG(title ORDER BY created_at ASC, post_id ASC))[1], ''),
                         MAX(created_at),
                         COUNT(*),
                         NOW()
@@ -188,6 +194,20 @@ def init_db():
                       AND author_code != ''
                     GROUP BY author_code
                     ON CONFLICT (author_code) DO NOTHING
+                """)
+            else:
+                cur.execute("""
+                    UPDATE author_profiles ap
+                    SET first_post_id = sub.pid,
+                        first_post_title = sub.tit
+                    FROM (
+                        SELECT DISTINCT ON (author_code) author_code, post_id AS pid, title AS tit
+                        FROM dc_posts
+                        WHERE gallery_id = 'rescene1' AND author_code IS NOT NULL AND author_code != ''
+                        ORDER BY author_code, created_at ASC, post_id ASC
+                    ) sub
+                    WHERE ap.author_code = sub.author_code
+                      AND ap.first_post_id IS NULL;
                 """)
                 cur.execute("""
                     INSERT INTO author_nickname_history (author_code, nickname, first_seen_at, last_seen_at, post_count)

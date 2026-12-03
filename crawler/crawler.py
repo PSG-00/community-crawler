@@ -115,16 +115,19 @@ def save_metadata_batch(records):
                 prof_map = {}
                 nick_map = {}
                 for r in records:
-                    _, _, _, _, nick, acode, dt = r
+                    pid, _, tit, _, nick, acode, dt = r
                     if not acode or not dt:
                         continue
                     nick_clean = (nick or "ㅇㅇ").strip()[:100]
+                    tit_clean = (tit or "").strip()[:300]
                     cur_p = prof_map.get(acode)
                     if not cur_p:
-                        prof_map[acode] = [nick_clean, dt, dt, 1]
+                        prof_map[acode] = [nick_clean, dt, dt, 1, pid, tit_clean]
                     else:
                         if dt < cur_p[1]:
                             cur_p[1] = dt
+                            cur_p[4] = pid
+                            cur_p[5] = tit_clean
                         if dt >= cur_p[2]:
                             cur_p[2] = dt
                             cur_p[0] = nick_clean
@@ -143,18 +146,22 @@ def save_metadata_batch(records):
                             cur_n[2] += 1
 
                 if prof_map:
-                    prof_rows = [(ac, v[0], v[1], v[2], v[3]) for ac, v in prof_map.items()]
+                    prof_rows = [(ac, v[0], v[1], v[4], v[5], v[2], v[3]) for ac, v in prof_map.items()]
                     execute_values(cur, """
-                        INSERT INTO author_profiles (author_code, latest_nickname, first_post_at, last_post_at, total_posts_seen, updated_at)
+                        INSERT INTO author_profiles (author_code, latest_nickname, first_post_at, first_post_id, first_post_title, last_post_at, total_posts_seen, updated_at)
                         VALUES %s
                         ON CONFLICT (author_code) DO UPDATE SET
                             latest_nickname = CASE WHEN EXCLUDED.last_post_at >= COALESCE(author_profiles.last_post_at, EXCLUDED.last_post_at)
                                                    THEN EXCLUDED.latest_nickname ELSE author_profiles.latest_nickname END,
+                            first_post_id = CASE WHEN author_profiles.first_post_at IS NULL OR EXCLUDED.first_post_at < author_profiles.first_post_at
+                                                 THEN EXCLUDED.first_post_id ELSE COALESCE(author_profiles.first_post_id, EXCLUDED.first_post_id) END,
+                            first_post_title = CASE WHEN author_profiles.first_post_at IS NULL OR EXCLUDED.first_post_at < author_profiles.first_post_at
+                                                    THEN EXCLUDED.first_post_title ELSE COALESCE(NULLIF(author_profiles.first_post_title, ''), EXCLUDED.first_post_title) END,
                             first_post_at = LEAST(COALESCE(author_profiles.first_post_at, EXCLUDED.first_post_at), EXCLUDED.first_post_at),
                             last_post_at = GREATEST(COALESCE(author_profiles.last_post_at, EXCLUDED.last_post_at), EXCLUDED.last_post_at),
                             total_posts_seen = author_profiles.total_posts_seen + EXCLUDED.total_posts_seen,
                             updated_at = NOW();
-                    """, prof_rows, template="(%s, %s, %s, %s, %s, NOW())")
+                    """, prof_rows, template="(%s, %s, %s, %s, %s, %s, %s, NOW())")
 
                 if nick_map:
                     nick_rows = [(ac, nk, v[0], v[1], v[2]) for (ac, nk), v in nick_map.items()]

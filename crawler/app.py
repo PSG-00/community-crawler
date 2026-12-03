@@ -1380,7 +1380,7 @@ def admin_author_profile(request: Request, author_code: str):
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT latest_nickname, first_post_at, last_post_at, total_posts_seen
+                SELECT latest_nickname, first_post_at, last_post_at, total_posts_seen, first_post_id, first_post_title
                 FROM author_profiles
                 WHERE author_code = %s
             """, (acode,))
@@ -1479,11 +1479,17 @@ def admin_author_profile(request: Request, author_code: str):
         "created_at": r[3].strftime("%m/%d %H:%M") if r[3] else "",
     } for r in recent_rows]
 
+    first_post_id = prof[4] if (prof and len(prof) > 4) else None
+    first_post_title = (prof[5] if (prof and len(prof) > 5) else "") or ""
+
     return {
         "author_code": acode,
         "latest_nickname": latest_nick,
         "is_ip": bool(re.match(r"^\d+\.\d+", acode)),
         "first_post_at": first_at.strftime("%Y-%m-%d %H:%M") if first_at else "-",
+        "first_post_id": first_post_id,
+        "first_post_title": first_post_title,
+        "first_post_url": f"https://gall.dcinside.com/mgallery/board/view/?id=rescene1&no={first_post_id}" if first_post_id else "",
         "last_post_at": last_at.strftime("%Y-%m-%d %H:%M") if last_at else "-",
         "inactive_label": inact_label,
         "status": st,
@@ -1554,7 +1560,9 @@ def _profile_backfill_worker():
 
         page = max(1, start_page - 2)
         last_seen_min_id = cutoff_post_id
+        prev_page_last_id = None
         consecutive_empty = 0
+        consecutive_same = 0
 
         prof_buf = {}
         nick_buf = {}
@@ -1565,18 +1573,22 @@ def _profile_backfill_worker():
             with get_db() as conn:
                 with conn.cursor() as cur:
                     if prof_buf:
-                        p_rows = [(ac, v[0], v[1], v[2], v[3]) for ac, v in prof_buf.items()]
+                        p_rows = [(ac, v[0], v[1], v[4], v[5], v[2], v[3]) for ac, v in prof_buf.items()]
                         execute_values(cur, """
-                            INSERT INTO author_profiles (author_code, latest_nickname, first_post_at, last_post_at, total_posts_seen, updated_at)
+                            INSERT INTO author_profiles (author_code, latest_nickname, first_post_at, first_post_id, first_post_title, last_post_at, total_posts_seen, updated_at)
                             VALUES %s
                             ON CONFLICT (author_code) DO UPDATE SET
                                 latest_nickname = CASE WHEN EXCLUDED.last_post_at >= COALESCE(author_profiles.last_post_at, EXCLUDED.last_post_at)
                                                        THEN EXCLUDED.latest_nickname ELSE author_profiles.latest_nickname END,
+                                first_post_id = CASE WHEN author_profiles.first_post_at IS NULL OR EXCLUDED.first_post_at < author_profiles.first_post_at
+                                                     THEN EXCLUDED.first_post_id ELSE COALESCE(author_profiles.first_post_id, EXCLUDED.first_post_id) END,
+                                first_post_title = CASE WHEN author_profiles.first_post_at IS NULL OR EXCLUDED.first_post_at < author_profiles.first_post_at
+                                                        THEN EXCLUDED.first_post_title ELSE COALESCE(NULLIF(author_profiles.first_post_title, ''), EXCLUDED.first_post_title) END,
                                 first_post_at = LEAST(COALESCE(author_profiles.first_post_at, EXCLUDED.first_post_at), EXCLUDED.first_post_at),
                                 last_post_at = GREATEST(COALESCE(author_profiles.last_post_at, EXCLUDED.last_post_at), EXCLUDED.last_post_at),
                                 total_posts_seen = author_profiles.total_posts_seen + EXCLUDED.total_posts_seen,
                                 updated_at = NOW();
-                        """, p_rows, template="(%s, %s, %s, %s, %s, NOW())")
+                        """, p_rows, template="(%s, %s, %s, %s, %s, %s, %s, NOW())")
                         PROFILE_BACKFILL_STATE["updated_profiles"] += len(p_rows)
                     if nick_buf:
                         n_rows = [(ac, nk, v[0], v[1], v[2]) for (ac, nk), v in nick_buf.items()]
@@ -1602,15 +1614,21 @@ def _profile_backfill_worker():
                 time.sleep(0.3)
                 continue
 
-            fresh_posts = [p for p in posts if p[0] < last_seen_min_id]
-            if not fresh_posts:
-                # 이미 스캔한 구간이거나 갤러리 마지막 페이지 반복 도달
-                if posts[-1][0] >= last_seen_min_id:
-                    consecutive_empty += 1
-                    if consecutive_empty >= 4:
-                        break
+            page_last_id = posts[-1][0]
+            if prev_page_last_id is not None and page_last_id == prev_page_last_id:
+                consecutive_same += 1
+                if consecutive_same >= 3:
+                    break
                 page += 1
                 time.sleep(0.12)
+                continue
+            consecutive_same = 0
+            prev_page_last_id = page_last_id
+
+            fresh_posts = [p for p in posts if p[0] < last_seen_min_id]
+            if not fresh_posts:
+                page += 1
+                time.sleep(0.08)
                 continue
 
             consecutive_empty = 0
@@ -1620,17 +1638,20 @@ def _profile_backfill_worker():
             PROFILE_BACKFILL_STATE["current_date"] = fresh_posts[-1][6].strftime("%Y-%m-%d %H:%M")
 
             for p in fresh_posts:
-                _, _, _, _, nick, acode, dt = p
+                pid, _, tit, _, nick, acode, dt = p
                 PROFILE_BACKFILL_STATE["scanned_posts"] += 1
                 if not acode or not dt:
                     continue
                 nick_clean = (nick or "ㅇㅇ").strip()[:100]
+                tit_clean = (tit or "").strip()[:300]
                 cur_p = prof_buf.get(acode)
                 if not cur_p:
-                    prof_buf[acode] = [nick_clean, dt, dt, 1]
+                    prof_buf[acode] = [nick_clean, dt, dt, 1, pid, tit_clean]
                 else:
                     if dt < cur_p[1]:
                         cur_p[1] = dt
+                        cur_p[4] = pid
+                        cur_p[5] = tit_clean
                     if dt >= cur_p[2]:
                         cur_p[2] = dt
                         cur_p[0] = nick_clean

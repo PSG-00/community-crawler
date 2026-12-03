@@ -1706,6 +1706,14 @@
                     </div>
 
                     <div class="space-y-1.5 mb-3">
+                        <div class="text-xs font-bold text-slate-700">📌 최초 작성 글</div>
+                        <div class="bg-amber-50/70 border border-amber-200 rounded-xl px-3 py-2 text-xs flex items-center justify-between gap-2">
+                            <span class="font-semibold text-slate-800 truncate">${p.first_post_title ? escapeHtml(p.first_post_title) : '<span class="text-slate-400 italic">(제목 기록 없음)</span>'}</span>
+                            ${p.first_post_url ? `<a href="${p.first_post_url}" target="_blank" class="shrink-0 text-indigo-600 hover:underline font-bold">#${p.first_post_id} ↗</a>` : ''}
+                        </div>
+                    </div>
+
+                    <div class="space-y-1.5 mb-3">
                         <div class="text-xs font-bold text-slate-700">🏷️ 닉네임 변경 이력</div>
                         <div class="space-y-1.5 max-h-44 overflow-y-auto pr-1">${nicksHtml}</div>
                     </div>

@@ -550,6 +550,8 @@
                             <option value="posts_desc">작성글 많은순</option>
                             <option value="recent_desc">최근 활동순</option>
                             <option value="inactive_desc">미작성 오래된순</option>
+                            <option value="first_asc">최초 작성 오래된순</option>
+                            <option value="first_desc">최초 작성 최신순</option>
                         </select>
                     </div>
                 </form>
@@ -1602,7 +1604,7 @@
                             </span>
                         </div>
                         <div class="flex items-center justify-between pt-2 border-t border-slate-200/60 text-[11px] text-slate-500">
-                            <span>누적 <b class="text-indigo-700 font-mono">${it.post_count.toLocaleString()}</b>건 · 최근 ${escapeHtml(it.last_active.slice(5, 16))}</span>
+                            <span>누적 <b class="text-indigo-700 font-mono">${it.post_count.toLocaleString()}</b>건 · 최초 ${escapeHtml(it.first_active.slice(2))} · 최근 ${escapeHtml(it.last_active.slice(2, 10))}</span>
                             <a href="/?q=${encodeURIComponent(it.author_code)}&target=code" target="_blank"
                                class="text-indigo-600 hover:underline font-bold shrink-0">글 보기 ↗</a>
                         </div>

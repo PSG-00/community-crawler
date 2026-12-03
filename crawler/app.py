@@ -1333,6 +1333,10 @@ def admin_author_activity(
         filtered_base.sort(key=lambda x: (x[0]["last_dt"] or datetime.min, x[0]["post_count"]), reverse=True)
     elif sort == "inactive_desc":
         filtered_base.sort(key=lambda x: (x[0]["last_dt"] or datetime.max, -x[0]["post_count"]))
+    elif sort == "first_asc":
+        filtered_base.sort(key=lambda x: (x[0]["first_dt"] or datetime.max, -x[0]["post_count"]))
+    elif sort == "first_desc":
+        filtered_base.sort(key=lambda x: (x[0]["first_dt"] or datetime.min, x[0]["post_count"]), reverse=True)
     else:
         filtered_base.sort(key=lambda x: (x[0]["post_count"], x[0]["last_dt"] or datetime.min), reverse=True)
 
@@ -1354,8 +1358,8 @@ def admin_author_activity(
             "nickname": r["nickname"],
             "is_ip": r["is_ip"],
             "post_count": r["post_count"],
-            "last_active": r["last_dt"].strftime("%Y-%m-%d %H:%M") if r["last_dt"] else "",
-            "first_active": r["first_dt"].strftime("%m/%d") if r["first_dt"] else "",
+            "last_active": last_dt.strftime("%Y-%m-%d %H:%M") if (last_dt := r["last_dt"]) else "",
+            "first_active": r["first_dt"].strftime("%Y-%m-%d") if r["first_dt"] else "",
             "inactive_days": round(d_val, 1),
             "inactive_label": inact_label,
             "status": st,

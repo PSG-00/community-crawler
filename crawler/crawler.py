@@ -118,8 +118,8 @@ def save_metadata_batch(records):
                     pid, _, tit, _, nick, acode, dt = r
                     if not acode or not dt:
                         continue
-                    nick_clean = (nick or "ㅇㅇ").strip()[:100]
-                    tit_clean = (tit or "").strip()[:300]
+                    nick_clean = (nick or "ㅇㅇ").replace("\x00", "").strip()[:100]
+                    tit_clean = (tit or "").replace("\x00", "").strip()[:300]
                     cur_p = prof_map.get(acode)
                     if not cur_p:
                         prof_map[acode] = [nick_clean, dt, dt, 1, pid, tit_clean]

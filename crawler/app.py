@@ -1514,7 +1514,7 @@ PROFILE_BACKFILL_STATE = {
 }
 
 
-def _profile_backfill_worker():
+def _profile_backfill_worker(resume_page: int = 0, resume_cutoff: int = 0):
     """목록 페이지만 고속 스캔(본문 미수집)하여 갤러리 개설~90일 전까지의 author_profiles & author_nickname_history 백필"""
     import threading
     from psycopg2.extras import execute_values
@@ -1523,7 +1523,7 @@ def _profile_backfill_worker():
     PROFILE_BACKFILL_STATE.update({
         "running": True,
         "done": False,
-        "current_page": 0,
+        "current_page": resume_page,
         "scanned_posts": 0,
         "updated_profiles": 0,
         "current_date": "",
@@ -1534,66 +1534,70 @@ def _profile_backfill_worker():
     })
 
     try:
-        # 1. 현재 dc_posts 기준으로 프로필/닉네임 이력 초기화 후 9월 이후 최소 post_id 확인
-        with get_db() as conn:
-            with conn.cursor() as cur:
-                cur.execute("TRUNCATE author_profiles, author_nickname_history")
-                cur.execute("""
-                    INSERT INTO author_profiles (author_code, latest_nickname, first_post_at, first_post_id, first_post_title, last_post_at, total_posts_seen, updated_at)
-                    SELECT
-                        author_code,
-                        COALESCE((ARRAY_AGG(nickname ORDER BY created_at DESC))[1], 'ㅇㅇ'),
-                        MIN(created_at),
-                        (ARRAY_AGG(post_id ORDER BY created_at ASC, post_id ASC))[1],
-                        COALESCE((ARRAY_AGG(title ORDER BY created_at ASC, post_id ASC))[1], ''),
-                        MAX(created_at),
-                        COUNT(*),
-                        NOW()
-                    FROM dc_posts
-                    WHERE gallery_id = 'rescene1'
-                      AND author_code IS NOT NULL
-                      AND author_code != ''
-                    GROUP BY author_code
-                """)
-                cur.execute("""
-                    INSERT INTO author_nickname_history (author_code, nickname, first_seen_at, last_seen_at, post_count)
-                    SELECT
-                        author_code,
-                        nickname,
-                        MIN(created_at),
-                        MAX(created_at),
-                        COUNT(*)
-                    FROM dc_posts
-                    WHERE gallery_id = 'rescene1'
-                      AND author_code IS NOT NULL
-                      AND author_code != ''
-                      AND nickname IS NOT NULL
-                      AND nickname != ''
-                    GROUP BY author_code, nickname
-                """)
-                cur.execute("SELECT MIN(post_id) FROM dc_posts WHERE gallery_id = 'rescene1' AND created_at >= '2026-09-01'")
-                row = cur.fetchone()
-                cutoff_post_id = row[0] if (row and row[0]) else 999999999
-            conn.commit()
+        if resume_page > 0 and resume_cutoff > 0:
+            page = resume_page
+            cutoff_post_id = resume_cutoff
+        else:
+            # 1. 현재 dc_posts 기준으로 프로필/닉네임 이력 초기화 후 9월 이후 최소 post_id 확인
+            with get_db() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("TRUNCATE author_profiles, author_nickname_history")
+                    cur.execute("""
+                        INSERT INTO author_profiles (author_code, latest_nickname, first_post_at, first_post_id, first_post_title, last_post_at, total_posts_seen, updated_at)
+                        SELECT
+                            author_code,
+                            COALESCE((ARRAY_AGG(nickname ORDER BY created_at DESC))[1], 'ㅇㅇ'),
+                            MIN(created_at),
+                            (ARRAY_AGG(post_id ORDER BY created_at ASC, post_id ASC))[1],
+                            COALESCE((ARRAY_AGG(title ORDER BY created_at ASC, post_id ASC))[1], ''),
+                            MAX(created_at),
+                            COUNT(*),
+                            NOW()
+                        FROM dc_posts
+                        WHERE gallery_id = 'rescene1'
+                          AND author_code IS NOT NULL
+                          AND author_code != ''
+                        GROUP BY author_code
+                    """)
+                    cur.execute("""
+                        INSERT INTO author_nickname_history (author_code, nickname, first_seen_at, last_seen_at, post_count)
+                        SELECT
+                            author_code,
+                            nickname,
+                            MIN(created_at),
+                            MAX(created_at),
+                            COUNT(*)
+                        FROM dc_posts
+                        WHERE gallery_id = 'rescene1'
+                          AND author_code IS NOT NULL
+                          AND author_code != ''
+                          AND nickname IS NOT NULL
+                          AND nickname != ''
+                        GROUP BY author_code, nickname
+                    """)
+                    cur.execute("SELECT MIN(post_id) FROM dc_posts WHERE gallery_id = 'rescene1' AND created_at >= '2026-09-01'")
+                    row = cur.fetchone()
+                    cutoff_post_id = row[0] if (row and row[0]) else 999999999
+                conn.commit()
 
-        # 2. cutoff_post_id 근처 시작 페이지를 이진 탐색으로 빠르게 찾기
-        lo, hi = 1, 15000
-        start_page = 1
-        while lo <= hi:
-            mid = (lo + hi) // 2
-            pts = parse_list_page("rescene1", page=mid)
-            if not pts:
-                hi = mid - 1
-                continue
-            top_id = pts[0][0]
-            if top_id > cutoff_post_id:
-                start_page = mid
-                lo = mid + 1
-            else:
-                hi = mid - 1
-            time.sleep(0.06)
+            # 2. cutoff_post_id 근처 시작 페이지를 이진 탐색으로 빠르게 찾기
+            lo, hi = 1, 15000
+            start_page = 1
+            while lo <= hi:
+                mid = (lo + hi) // 2
+                pts = parse_list_page("rescene1", page=mid)
+                if not pts:
+                    hi = mid - 1
+                    continue
+                top_id = pts[0][0]
+                if top_id > cutoff_post_id:
+                    start_page = mid
+                    lo = mid + 1
+                else:
+                    hi = mid - 1
+                time.sleep(0.06)
 
-        page = max(1, start_page - 2)
+            page = max(1, start_page - 2)
         seen_ids = set()
         prev_page_last_id = None
         consecutive_empty = 0
@@ -1678,8 +1682,8 @@ def _profile_backfill_worker():
                 PROFILE_BACKFILL_STATE["scanned_posts"] += 1
                 if not acode or not dt:
                     continue
-                nick_clean = (nick or "ㅇㅇ").strip()[:100]
-                tit_clean = (tit or "").strip()[:300]
+                nick_clean = (nick or "ㅇㅇ").replace("\x00", "").strip()[:100]
+                tit_clean = (tit or "").replace("\x00", "").strip()[:300]
                 cur_p = prof_buf.get(acode)
                 if not cur_p:
                     prof_buf[acode] = [nick_clean, dt, dt, 1, pid, tit_clean]
@@ -1721,14 +1725,18 @@ def _profile_backfill_worker():
 
 
 @app.post("/api/admin/profile-backfill/start")
-def admin_start_profile_backfill(request: Request):
+def admin_start_profile_backfill(
+    request: Request,
+    resume_page: int = Query(0, ge=0),
+    resume_cutoff: int = Query(0, ge=0),
+):
     """관리자 전용: 전 기간 작성자 프로필 목록 고속 백필 시작"""
     if not verify_admin(request):
         raise HTTPException(status_code=401, detail="관리자 인증이 필요합니다.")
     if PROFILE_BACKFILL_STATE["running"]:
         return {"success": True, "already_running": True, "state": PROFILE_BACKFILL_STATE}
     import threading
-    t = threading.Thread(target=_profile_backfill_worker, daemon=True)
+    t = threading.Thread(target=_profile_backfill_worker, args=(resume_page, resume_cutoff), daemon=True)
     t.start()
     return {"success": True, "started": True, "state": PROFILE_BACKFILL_STATE}
 

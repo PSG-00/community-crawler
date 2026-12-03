@@ -1534,12 +1534,47 @@ def _profile_backfill_worker():
     })
 
     try:
-        # 1. 현재 dc_posts에서 90일 구간 시작점(9월 이후 최소 post_id) 확인
+        # 1. 현재 dc_posts 기준으로 프로필/닉네임 이력 초기화 후 9월 이후 최소 post_id 확인
         with get_db() as conn:
             with conn.cursor() as cur:
+                cur.execute("TRUNCATE author_profiles, author_nickname_history")
+                cur.execute("""
+                    INSERT INTO author_profiles (author_code, latest_nickname, first_post_at, first_post_id, first_post_title, last_post_at, total_posts_seen, updated_at)
+                    SELECT
+                        author_code,
+                        COALESCE((ARRAY_AGG(nickname ORDER BY created_at DESC))[1], 'ㅇㅇ'),
+                        MIN(created_at),
+                        (ARRAY_AGG(post_id ORDER BY created_at ASC, post_id ASC))[1],
+                        COALESCE((ARRAY_AGG(title ORDER BY created_at ASC, post_id ASC))[1], ''),
+                        MAX(created_at),
+                        COUNT(*),
+                        NOW()
+                    FROM dc_posts
+                    WHERE gallery_id = 'rescene1'
+                      AND author_code IS NOT NULL
+                      AND author_code != ''
+                    GROUP BY author_code
+                """)
+                cur.execute("""
+                    INSERT INTO author_nickname_history (author_code, nickname, first_seen_at, last_seen_at, post_count)
+                    SELECT
+                        author_code,
+                        nickname,
+                        MIN(created_at),
+                        MAX(created_at),
+                        COUNT(*)
+                    FROM dc_posts
+                    WHERE gallery_id = 'rescene1'
+                      AND author_code IS NOT NULL
+                      AND author_code != ''
+                      AND nickname IS NOT NULL
+                      AND nickname != ''
+                    GROUP BY author_code, nickname
+                """)
                 cur.execute("SELECT MIN(post_id) FROM dc_posts WHERE gallery_id = 'rescene1' AND created_at >= '2026-09-01'")
                 row = cur.fetchone()
                 cutoff_post_id = row[0] if (row and row[0]) else 999999999
+            conn.commit()
 
         # 2. cutoff_post_id 근처 시작 페이지를 이진 탐색으로 빠르게 찾기
         lo, hi = 1, 15000
@@ -1556,10 +1591,10 @@ def _profile_backfill_worker():
                 lo = mid + 1
             else:
                 hi = mid - 1
-            time.sleep(0.08)
+            time.sleep(0.06)
 
         page = max(1, start_page - 2)
-        last_seen_min_id = cutoff_post_id
+        seen_ids = set()
         prev_page_last_id = None
         consecutive_empty = 0
         consecutive_same = 0
@@ -1625,16 +1660,17 @@ def _profile_backfill_worker():
             consecutive_same = 0
             prev_page_last_id = page_last_id
 
-            fresh_posts = [p for p in posts if p[0] < last_seen_min_id]
+            fresh_posts = [p for p in posts if p[0] < cutoff_post_id and p[0] not in seen_ids]
             if not fresh_posts:
                 page += 1
-                time.sleep(0.08)
+                time.sleep(0.05)
                 continue
 
             consecutive_empty = 0
-            last_seen_min_id = min(p[0] for p in fresh_posts)
+            for p in fresh_posts:
+                seen_ids.add(p[0])
             PROFILE_BACKFILL_STATE["current_page"] = page
-            PROFILE_BACKFILL_STATE["min_post_id"] = last_seen_min_id
+            PROFILE_BACKFILL_STATE["min_post_id"] = posts[-1][0]
             PROFILE_BACKFILL_STATE["current_date"] = fresh_posts[-1][6].strftime("%Y-%m-%d %H:%M")
 
             for p in fresh_posts:
@@ -1669,11 +1705,11 @@ def _profile_backfill_worker():
                             cur_n[1] = dt
                         cur_n[2] += 1
 
-            if page % 10 == 0:
+            if page % 15 == 0:
                 flush_buffers()
 
             page += 1
-            time.sleep(0.12)
+            time.sleep(0.05)
 
         flush_buffers()
         PROFILE_BACKFILL_STATE["done"] = True

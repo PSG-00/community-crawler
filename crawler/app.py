@@ -254,15 +254,15 @@ def parse_search_terms(query_str: str):
     검색어 문자열을 분석하여 (terms, operator) 반환
     예:
       '우리은행 OR 카드' -> (['우리은행', '카드'], 'OR')
+      '우리은행, 카드'   -> (['우리은행', '카드'], 'OR')
       '우리은행 카드'    -> (['우리은행', '카드'], 'AND')
-      '우리은행, 카드'   -> (['우리은행', '카드'], 'AND')
       '"우리은행 카드"'   -> (['우리은행 카드'], 'AND')
     """
     q = (query_str or "").strip()
     if not q:
         return [], "AND"
-    if re.search(r"\s+OR\s+", q, flags=re.IGNORECASE):
-        tokens = re.split(r"\s+OR\s+", q, flags=re.IGNORECASE)
+    if re.search(r"\s+OR\s+|,", q, flags=re.IGNORECASE):
+        tokens = re.split(r"\s+OR\s+|,", q, flags=re.IGNORECASE)
         op = "OR"
         terms = [t.strip().strip('"\'') for t in tokens if t.strip()]
     else:
@@ -274,6 +274,11 @@ def parse_search_terms(query_str: str):
             if val:
                 terms.append(val)
     return terms, op
+
+
+_SEARCH_COUNT_CACHE = {}
+_DB_TOTAL_CACHE = {"ts": 0.0, "val": 0}
+_TOPICS_CACHE = {}
 
 def build_search_filter(terms: list, op: str, target: str, dot_tolerant: bool = False):
     """
@@ -406,12 +411,11 @@ def execute_search(
 
         where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
 
+        has_next = False
         with get_db() as conn:
             with conn.cursor() as cur:
-                cur.execute(f"SELECT COUNT(*) FROM dc_posts {where_sql}", params)
-                total_count = cur.fetchone()[0]
-
                 # 목록 조회 시에는 본문(content)을 반환하지 않고 제목과 메타데이터만 조회 (잊힐 권리 보호)
+                # page_size + 1건을 먼저 조회해 1페이지 결과가 page_size 이하이거나 무한 스크롤(page > 1)일 때 불필요한 COUNT(*) 생략
                 query = f"""
                     SELECT post_id, gallery_id, title, nickname, author_code, created_at
                     FROM dc_posts
@@ -419,8 +423,26 @@ def execute_search(
                     ORDER BY post_id DESC
                     LIMIT %s OFFSET %s
                 """
-                cur.execute(query, params + [page_size, offset])
-                rows = cur.fetchall()
+                cur.execute(query, params + [page_size + 1, offset])
+                fetched = cur.fetchall()
+                has_next = len(fetched) > page_size
+                rows = fetched[:page_size]
+
+                if page == 1:
+                    if not has_next:
+                        total_count = len(rows)
+                    else:
+                        cache_key = (where_sql, tuple(params))
+                        now_ts = time.time()
+                        cached = _SEARCH_COUNT_CACHE.get(cache_key)
+                        if cached and (now_ts - cached[0]) < 60:
+                            total_count = cached[1]
+                        else:
+                            cur.execute(f"SELECT COUNT(*) FROM dc_posts {where_sql}", params)
+                            total_count = cur.fetchone()[0]
+                            if len(_SEARCH_COUNT_CACHE) > 500:
+                                _SEARCH_COUNT_CACHE.clear()
+                            _SEARCH_COUNT_CACHE[cache_key] = (now_ts, total_count)
 
         elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
 
@@ -442,14 +464,22 @@ def execute_search(
                 "created_at": dt.strftime("%Y-%m-%d %H:%M")
             })
 
-    has_next = (offset + page_size) < total_count
+        return {
+            "results": results,
+            "total_count": total_count,
+            "elapsed_ms": elapsed_ms,
+            "error_msg": error_msg,
+            "page": page,
+            "has_next": has_next
+        }
+
     return {
         "results": results,
         "total_count": total_count,
         "elapsed_ms": elapsed_ms,
         "error_msg": error_msg,
         "page": page,
-        "has_next": has_next
+        "has_next": False
     }
 
 KST = timezone(timedelta(hours=9))
@@ -536,12 +566,23 @@ def index(
         is_search=bool((q or "").strip() or (sub_q or "").strip() or period != "all")
     )
 
-    with get_db() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) FROM dc_posts WHERE is_deleted = FALSE")
-            db_total_posts = cur.fetchone()[0]
+    now_ts = time.time()
+    if (now_ts - _DB_TOTAL_CACHE["ts"]) < 30 and _DB_TOTAL_CACHE["val"] > 0:
+        db_total_posts = _DB_TOTAL_CACHE["val"]
+    else:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT COUNT(*) FROM dc_posts WHERE is_deleted = FALSE")
+                db_total_posts = cur.fetchone()[0]
+        _DB_TOTAL_CACHE["ts"] = now_ts
+        _DB_TOTAL_CACHE["val"] = db_total_posts
 
-    recent_topics = get_recent_topics(limit=24)
+    cached_topics = _TOPICS_CACHE.get(24)
+    if cached_topics and (now_ts - cached_topics[0]) < 20:
+        recent_topics = cached_topics[1]
+    else:
+        recent_topics = get_recent_topics(limit=24)
+        _TOPICS_CACHE[24] = (now_ts, recent_topics)
 
     return templates.TemplateResponse(
         request=request,

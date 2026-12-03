@@ -118,7 +118,7 @@
                         </select>
 
                         <div class="relative flex-1 flex items-center min-w-0">
-                            <input type="text" name="q" value="{{ q }}" placeholder="검색어 입력 (띄어쓰기=AND, OR=OR)"
+                            <input type="text" name="q" value="{{ q }}" placeholder="검색어 입력 (띄어쓰기=AND, 쉼표(,)/OR=OR)"
                                    class="w-full bg-transparent text-slate-900 pl-3 pr-8 py-2.5 sm:py-3 text-sm sm:text-base focus:outline-none placeholder-slate-400">
                             {% if q %}
                             <a href="/?target={{ target }}&period={{ period }}" class="absolute right-2 text-slate-400 hover:text-slate-600 p-1" title="검색어 지우기">

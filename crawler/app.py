@@ -35,14 +35,47 @@ def verify_admin(request: Request) -> bool:
     return cookie_token == ADMIN_TOKEN or header_pw == ADMIN_PASSWORD
 
 
-BOT_UA_RE = re.compile(r"(bot|crawl|spider|slurp|uptime|headless|python-urllib|python-requests|curl/|wget/)", re.I)
+BOT_UA_RE = re.compile(
+    r"(bot|crawl|spider|slurp|uptime|headless|python-urllib|python-requests|curl/|wget/|"
+    r"scan|probe|zgrab|zmap|compatible;|infrawatch|criminalip|palo alto|censys|shodan|"
+    r"nuclei|masscan|http_get|go-http-client|okhttp|aiohttp|scrapy)",
+    re.I
+)
+SPOOF_BOT_UA_RE = re.compile(r"(Android [1-4]\.|iPhone OS 13_2_3)", re.I)
+_IP_COUNTRY_CACHE = {}
+
+
+def resolve_ip_countries_batch(ips: list) -> dict:
+    """ip-api.com batch를 이용해 미확인 IP의 국가 코드를 일괄 조회 (메모리 캐시 포함)"""
+    missing = [ip for ip in dict.fromkeys(ips) if ip and ip not in _IP_COUNTRY_CACHE and ip != "unknown" and not ip.startswith(("127.", "10.", "192.168."))]
+    if missing:
+        try:
+            payload = json.dumps([{"query": ip, "fields": "query,countryCode"} for ip in missing[:80]]).encode("utf-8")
+            req = urllib.request.Request(
+                "http://ip-api.com/batch",
+                data=payload,
+                headers={"Content-Type": "application/json", "User-Agent": UA_PC},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                items = json.loads(resp.read().decode("utf-8"))
+                for it in items:
+                    q_ip = it.get("query")
+                    cc = (it.get("countryCode") or "").upper()
+                    if q_ip and cc:
+                        _IP_COUNTRY_CACHE[q_ip] = cc
+        except Exception:
+            pass
+    return {ip: _IP_COUNTRY_CACHE.get(ip, "") for ip in ips}
 
 
 def record_site_metric(request: Request, is_page_view: bool = False, is_search: bool = False, is_content_view: bool = False):
-    """일반 사용자 접속·검색·본문 열람 시 일별 조회수 및 접속 IP 통계 기록"""
+    """일반 사용자 접속·검색·본문 열람 시 일별 조회수 및 접속 IP/국가 통계 기록"""
     try:
         ua = (request.headers.get("user-agent") or "").strip()
         if not ua or BOT_UA_RE.search(ua):
+            return
+        if is_page_view and not is_search and not is_content_view and SPOOF_BOT_UA_RE.search(ua):
             return
 
         ip = (
@@ -51,6 +84,12 @@ def record_site_metric(request: Request, is_page_view: bool = False, is_search: 
             or request.headers.get("x-real-ip")
             or (request.client.host if request.client else "unknown")
         ).strip()[:64]
+        cf_country = (request.headers.get("cf-ipcountry") or "").strip().upper()
+        if cf_country in ("", "XX", "T1"):
+            cf_country = _IP_COUNTRY_CACHE.get(ip, "")
+        else:
+            _IP_COUNTRY_CACHE[ip] = cf_country
+
         now_kst = datetime.now(KST)
         today_kst = now_kst.date()
         now_naive = now_kst.replace(tzinfo=None)
@@ -65,16 +104,17 @@ def record_site_metric(request: Request, is_page_view: bool = False, is_search: 
             with conn.cursor() as cur:
                 cur.execute("""
                     INSERT INTO site_daily_visitors
-                        (stat_date, visitor_hash, ip_address, user_agent, hit_count, search_count, content_count, created_at, last_seen_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        (stat_date, visitor_hash, ip_address, user_agent, country, hit_count, search_count, content_count, created_at, last_seen_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (stat_date, visitor_hash) DO UPDATE SET
                         hit_count = site_daily_visitors.hit_count + EXCLUDED.hit_count,
                         search_count = site_daily_visitors.search_count + EXCLUDED.search_count,
                         content_count = site_daily_visitors.content_count + EXCLUDED.content_count,
                         last_seen_at = EXCLUDED.last_seen_at,
+                        country = COALESCE(NULLIF(EXCLUDED.country, ''), site_daily_visitors.country),
                         user_agent = COALESCE(NULLIF(EXCLUDED.user_agent, ''), site_daily_visitors.user_agent)
                     RETURNING (xmax = 0)
-                """, (today_kst, ip, ip, ua[:300], pv_inc, sv_inc, cv_inc, now_naive, now_naive))
+                """, (today_kst, ip, ip, ua[:300], cf_country[:16], pv_inc, sv_inc, cv_inc, now_naive, now_naive))
                 row = cur.fetchone()
                 uv_inc = 1 if (row and row[0]) else 0
 
@@ -1174,13 +1214,25 @@ def admin_get_traffic(request: Request, days: int = Query(14, ge=1, le=90)):
             period_unique_ips = cur.fetchone()[0]
 
             cur.execute("""
-                SELECT stat_date, ip_address, hit_count, search_count, content_count, user_agent, created_at, last_seen_at
+                SELECT stat_date, ip_address, hit_count, search_count, content_count, user_agent, country, created_at, last_seen_at
                 FROM site_daily_visitors
                 WHERE stat_date >= %s
                 ORDER BY last_seen_at DESC
-                LIMIT 100
+                LIMIT 150
             """, (start_date,))
             ip_rows = cur.fetchall()
+
+            # 국가 코드가 비어있는 기존 IP들은 배치로 한 번만 조회 후 DB에 캐싱
+            unresolved_ips = [r[1] for r in ip_rows if not (r[6] or "").strip() and r[1]]
+            resolved_map = resolve_ip_countries_batch(unresolved_ips) if unresolved_ips else {}
+            if resolved_map:
+                for ip_addr, cc in resolved_map.items():
+                    if cc:
+                        cur.execute(
+                            "UPDATE site_daily_visitors SET country = %s WHERE ip_address = %s AND country = ''",
+                            (cc, ip_addr)
+                        )
+                conn.commit()
 
     row_map = {
         r[0]: {
@@ -1208,8 +1260,12 @@ def admin_get_traffic(request: Request, days: int = Query(14, ge=1, le=90)):
         })
 
     visitors = []
+    real_today_views = 0
+    real_today_ips = set()
+    real_period_ips = set()
     for vr in ip_rows:
-        s_date, ip_addr, hits, searches, contents, ua_str, first_dt, last_dt = vr
+        s_date, ip_addr, hits, searches, contents, ua_str, country_code, first_dt, last_dt = vr
+        cc = (country_code or resolved_map.get(ip_addr, "")).strip().upper()
         ua_l = (ua_str or "").lower()
         if "mobile" in ua_l or "android" in ua_l or "iphone" in ua_l:
             device = "모바일"
@@ -1217,9 +1273,23 @@ def admin_get_traffic(request: Request, days: int = Query(14, ge=1, le=90)):
             device = "PC"
         else:
             device = "-"
+
+        is_bot_ua = bool(BOT_UA_RE.search(ua_str or "")) or (
+            bool(SPOOF_BOT_UA_RE.search(ua_str or "")) and searches == 0 and contents == 0
+        )
+        is_real = (not is_bot_ua) and (cc == "KR" or searches > 0 or contents > 0)
+
+        if is_real:
+            real_period_ips.add(ip_addr)
+            if s_date == today_kst:
+                real_today_views += hits
+                real_today_ips.add(ip_addr)
+
         visitors.append({
             "date": s_date.strftime("%m/%d"),
             "ip": ip_addr,
+            "country": cc or "-",
+            "is_real": is_real,
             "hit_count": hits,
             "search_count": searches,
             "content_count": contents,
@@ -1237,12 +1307,15 @@ def admin_get_traffic(request: Request, days: int = Query(14, ge=1, le=90)):
         "summary": {
             "today_views": today_info["page_views"],
             "today_visitors": today_info["unique_visitors"],
+            "real_today_views": real_today_views,
+            "real_today_visitors": len(real_today_ips),
             "yesterday_views": yest_info["page_views"],
             "yesterday_visitors": yest_info["unique_visitors"],
             "total_views": tot_pv,
             "total_searches": tot_sv,
             "total_content_views": tot_cv,
             "period_unique_ips": period_unique_ips,
+            "real_period_unique_ips": len(real_period_ips),
             "avg_daily_views": round(period_pv / days, 1),
         },
         "daily": daily,

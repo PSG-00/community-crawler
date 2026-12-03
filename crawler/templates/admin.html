@@ -386,9 +386,9 @@
             <!-- 요약 카드 -->
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-2xs">
-                    <div class="text-[11px] text-slate-500 font-medium">오늘 조회수</div>
+                    <div class="text-[11px] text-slate-500 font-medium">오늘 실 사용자 (한국/활동)</div>
                     <div class="text-xl font-extrabold text-indigo-600 mt-0.5" id="trTodayViews">-</div>
-                    <div class="text-[11px] text-slate-400 mt-0.5" id="trTodayVisitors">실 방문자: -명</div>
+                    <div class="text-[11px] text-slate-400 mt-0.5" id="trTodayVisitors">실 방문자: -명 (전체 -명)</div>
                 </div>
                 <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-2xs">
                     <div class="text-[11px] text-slate-500 font-medium">어제 조회수</div>
@@ -429,19 +429,26 @@
 
             <!-- 최근 접속 IP 목록 (실 사용자 조회) -->
             <div class="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-5 shadow-2xs space-y-3">
-                <div class="flex items-center justify-between gap-2">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <h4 class="text-sm font-bold text-slate-800 flex items-center gap-1.5">
                         <i class="fa-solid fa-network-wired text-indigo-600"></i>
-                        <span>최근 접속 IP 내역 (최신 100건)</span>
+                        <span>최근 접속 IP 내역</span>
                     </h4>
-                    <input type="text" id="trafficIpFilter" oninput="renderTrafficVisitors()" placeholder="IP 필터 검색..."
-                           class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-mono focus:outline-none focus:border-indigo-600 w-36 sm:w-48">
+                    <div class="flex items-center gap-2">
+                        <label class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-lg cursor-pointer select-none">
+                            <input type="checkbox" id="trafficRealOnly" checked onchange="renderTrafficVisitors()" class="accent-emerald-600 cursor-pointer">
+                            <span>🇰🇷 실 사용자만 보기</span>
+                        </label>
+                        <input type="text" id="trafficIpFilter" oninput="renderTrafficVisitors()" placeholder="IP/국가 필터..."
+                               class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-mono focus:outline-none focus:border-indigo-600 w-32 sm:w-44">
+                    </div>
                 </div>
                 <div class="overflow-x-auto">
                     <table class="w-full text-xs text-left">
                         <thead class="text-[11px] text-slate-500 border-b border-slate-200 bg-slate-50/70">
                             <tr>
                                 <th class="py-2 px-2.5">날짜</th>
+                                <th class="py-2 px-2.5">국가</th>
                                 <th class="py-2 px-2.5">접속 IP</th>
                                 <th class="py-2 px-2.5">기기</th>
                                 <th class="py-2 px-2.5 text-right">조회</th>
@@ -1301,13 +1308,13 @@
                 const daily = data.daily || [];
                 trafficVisitors = data.visitors || [];
 
-                document.getElementById('trTodayViews').innerText = `${(s.today_views || 0).toLocaleString()}회`;
-                document.getElementById('trTodayVisitors').innerText = `실 방문자: ${(s.today_visitors || 0).toLocaleString()}명`;
+                document.getElementById('trTodayViews').innerText = `${(s.real_today_views ?? s.today_views ?? 0).toLocaleString()}회`;
+                document.getElementById('trTodayVisitors').innerText = `실 방문자: ${(s.real_today_visitors ?? 0).toLocaleString()}명 (전체 ${(s.today_visitors || 0).toLocaleString()}명)`;
                 document.getElementById('trYestViews').innerText = `${(s.yesterday_views || 0).toLocaleString()}회`;
-                document.getElementById('trYestVisitors').innerText = `실 방문자: ${(s.yesterday_visitors || 0).toLocaleString()}명`;
+                document.getElementById('trYestVisitors').innerText = `전체 방문자: ${(s.yesterday_visitors || 0).toLocaleString()}명`;
                 document.getElementById('trTotalViews').innerText = `${(s.total_views || 0).toLocaleString()}회`;
                 document.getElementById('trTotalSub').innerText = `검색 ${(s.total_searches || 0).toLocaleString()} · 본문 ${(s.total_content_views || 0).toLocaleString()}`;
-                document.getElementById('trPeriodIps').innerText = `${(s.period_unique_ips || 0).toLocaleString()}명`;
+                document.getElementById('trPeriodIps').innerText = `${(s.real_period_unique_ips ?? s.period_unique_ips ?? 0).toLocaleString()}명 (전체 ${(s.period_unique_ips || 0).toLocaleString()})`;
                 document.getElementById('trAvgViews').innerText = `일평균 조회: ${s.avg_daily_views || 0}회`;
 
                 // 막대 차트 렌더링
@@ -1348,25 +1355,35 @@
         function renderTrafficVisitors() {
             const tbody = document.getElementById('trafficVisitorsTable');
             if (!tbody) return;
+            const realOnly = document.getElementById('trafficRealOnly')?.checked ?? true;
             const kw = (document.getElementById('trafficIpFilter')?.value || '').trim().toLowerCase();
-            const rows = kw ? trafficVisitors.filter(v => (v.ip || '').toLowerCase().includes(kw)) : trafficVisitors;
+            let rows = realOnly ? trafficVisitors.filter(v => v.is_real) : trafficVisitors;
+            if (kw) {
+                rows = rows.filter(v => (v.ip || '').toLowerCase().includes(kw) || (v.country || '').toLowerCase().includes(kw));
+            }
 
             if (rows.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-slate-400 font-sans">기록된 접속 IP 내역이 없습니다.</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="8" class="py-6 text-center text-slate-400 font-sans">조건에 맞는 접속 IP 내역이 없습니다.</td></tr>`;
                 return;
             }
 
-            tbody.innerHTML = rows.map(v => `
-                <tr class="hover:bg-slate-50/70">
+            tbody.innerHTML = rows.map(v => {
+                const ccBadge = v.country === 'KR'
+                    ? `<span class="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold px-1.5 py-0.5 rounded">KR</span>`
+                    : `<span class="bg-slate-100 text-slate-500 border border-slate-200 text-[10px] font-semibold px-1.5 py-0.5 rounded">${escapeHtml(v.country || '-')}</span>`;
+                const rowCls = v.is_real ? 'hover:bg-slate-50/70' : 'hover:bg-slate-50/70 opacity-60';
+                return `
+                <tr class="${rowCls}">
                     <td class="py-2 px-2.5 text-slate-500">${escapeHtml(v.date)}</td>
+                    <td class="py-2 px-2.5 font-sans">${ccBadge}</td>
                     <td class="py-2 px-2.5 font-bold text-slate-800" title="${escapeHtml(v.user_agent)}">${escapeHtml(v.ip)}</td>
                     <td class="py-2 px-2.5 font-sans text-slate-600">${escapeHtml(v.device)}</td>
                     <td class="py-2 px-2.5 text-right text-indigo-600 font-bold">${v.hit_count}</td>
                     <td class="py-2 px-2.5 text-right text-slate-600">${v.search_count}</td>
                     <td class="py-2 px-2.5 text-right text-slate-600">${v.content_count}</td>
                     <td class="py-2 px-2.5 text-slate-500">${escapeHtml(v.last_seen)}</td>
-                </tr>
-            `).join('');
+                </tr>`;
+            }).join('');
         }
         </script>
 

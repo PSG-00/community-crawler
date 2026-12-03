@@ -136,6 +136,7 @@ def init_db():
         visitor_hash VARCHAR(64) NOT NULL,
         ip_address VARCHAR(64) NOT NULL DEFAULT '',
         user_agent TEXT DEFAULT '',
+        country VARCHAR(16) NOT NULL DEFAULT '',
         hit_count INTEGER NOT NULL DEFAULT 1,
         search_count INTEGER NOT NULL DEFAULT 0,
         content_count INTEGER NOT NULL DEFAULT 0,
@@ -143,6 +144,7 @@ def init_db():
         last_seen_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
         PRIMARY KEY (stat_date, visitor_hash)
     );
+    ALTER TABLE site_daily_visitors ADD COLUMN IF NOT EXISTS country VARCHAR(16) NOT NULL DEFAULT '';
     CREATE INDEX IF NOT EXISTS idx_site_daily_visitors_date_seen ON site_daily_visitors (stat_date DESC, last_seen_at DESC);
     """
     with get_db() as conn:

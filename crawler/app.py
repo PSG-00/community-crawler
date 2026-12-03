@@ -249,10 +249,11 @@ def generate_snippet(text: str, keywords: list) -> str:
 
     return snippet
 
-def parse_search_terms(query_str: str):
+def parse_search_terms(query_str: str, exact: bool = False):
     """
     검색어 문자열을 분석하여 (terms, operator) 반환
     예:
+      exact=True         -> ([원문 그대로], 'AND') (띄어쓰기·쉼표·따옴표 미분리)
       '우리은행 OR 카드' -> (['우리은행', '카드'], 'OR')
       '우리은행, 카드'   -> (['우리은행', '카드'], 'OR')
       '우리은행 카드'    -> (['우리은행', '카드'], 'AND')
@@ -261,6 +262,8 @@ def parse_search_terms(query_str: str):
     q = (query_str or "").strip()
     if not q:
         return [], "AND"
+    if exact:
+        return [q], "AND"
     if re.search(r"\s+OR\s+|,", q, flags=re.IGNORECASE):
         tokens = re.split(r"\s+OR\s+|,", q, flags=re.IGNORECASE)
         op = "OR"
@@ -339,7 +342,8 @@ def execute_search(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     page: int = 1,
-    page_size: int = 30
+    page_size: int = 30,
+    exact: bool = False
 ):
     keyword = (q or "").strip()
     sub_keyword = (sub_q or "").strip()
@@ -350,8 +354,8 @@ def execute_search(
     offset = (page - 1) * page_size
 
     # 1. 다중 키워드 파싱
-    terms, op = parse_search_terms(keyword) if keyword else ([], "AND")
-    sub_terms, sub_op = parse_search_terms(sub_keyword) if sub_keyword else ([], "AND")
+    terms, op = parse_search_terms(keyword, exact=exact) if keyword else ([], "AND")
+    sub_terms, sub_op = parse_search_terms(sub_keyword, exact=exact) if sub_keyword else ([], "AND")
 
     valid_terms = [t for t in terms if len(t) >= 2]
     valid_sub_terms = [t for t in sub_terms if len(t) >= 2]
@@ -554,11 +558,13 @@ def index(
     period: str = Query("all"),
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
-    tab: str = Query("search")
+    tab: str = Query("search"),
+    exact: Optional[str] = Query(None)
 ):
+    is_exact = str(exact or "").lower() in ("1", "true", "on", "yes")
     search_data = execute_search(
         q=q, target=target, sub_q=sub_q, sub_target=sub_target,
-        period=period, start_date=start_date, end_date=end_date, page=1
+        period=period, start_date=start_date, end_date=end_date, page=1, exact=is_exact
     )
     record_site_metric(
         request,
@@ -595,6 +601,7 @@ def index(
             "period": period,
             "start_date": start_date or "",
             "end_date": end_date or "",
+            "exact": is_exact,
             "active_tab": tab if tab in ("search", "topics", "si") else "search",
             "results": search_data["results"],
             "total_count": search_data["total_count"],
@@ -708,12 +715,14 @@ def api_search(
     period: str = Query("all"),
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
-    page: int = Query(1, ge=1)
+    page: int = Query(1, ge=1),
+    exact: Optional[str] = Query(None)
 ):
     """무한 스크롤 및 API용 검색 엔드포인트"""
+    is_exact = str(exact or "").lower() in ("1", "true", "on", "yes")
     return execute_search(
         q=q, target=target, sub_q=sub_q, sub_target=sub_target,
-        period=period, start_date=start_date, end_date=end_date, page=page
+        period=period, start_date=start_date, end_date=end_date, page=page, exact=is_exact
     )
 
 
@@ -722,7 +731,8 @@ def api_get_post_content(
     request: Request,
     post_id: int,
     q: Optional[str] = Query(None),
-    sub_q: Optional[str] = Query(None)
+    sub_q: Optional[str] = Query(None),
+    exact: Optional[str] = Query(None)
 ):
     """
     본문 보기 요청 시 온디맨드로 디시인사이드 원본 삭제 여부를 실시간 검증:
@@ -788,9 +798,10 @@ def api_get_post_content(
                     """, (content, now_naive, p_id))
                 conn.commit()
 
+    is_exact = str(exact or "").lower() in ("1", "true", "on", "yes")
     raw_content = "" if (not content or content.strip() == "__EMPTY__") else content
-    terms1, _ = parse_search_terms(q or "")
-    terms2, _ = parse_search_terms(sub_q or "")
+    terms1, _ = parse_search_terms(q or "", exact=is_exact)
+    terms2, _ = parse_search_terms(sub_q or "", exact=is_exact)
     highlight_kws = [t for t in (terms1 + terms2) if len(t) >= 2]
 
     return {

@@ -133,6 +133,26 @@
                         </button>
                     </div>
 
+                    <!-- 문구 그대로 일치 옵션 & 검색 사용법 안내 -->
+                    <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <label class="inline-flex items-center gap-1.5 cursor-pointer select-none px-2.5 py-1 rounded-lg border {% if exact %}bg-indigo-50 border-indigo-300 text-indigo-700 font-bold{% else %}bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100 font-medium{% endif %} transition">
+                            <input type="checkbox" name="exact" value="1" {% if exact %}checked{% endif %} class="accent-indigo-600 cursor-pointer">
+                            <span>문구 그대로 일치 (띄어쓰기·기호 미분리)</span>
+                        </label>
+                        <button type="button" onclick="document.getElementById('searchGuideBox').classList.toggle('hidden')"
+                                class="text-[11px] text-slate-500 hover:text-indigo-600 font-semibold flex items-center gap-1 cursor-pointer">
+                            <i class="fa-regular fa-circle-question"></i>
+                            <span>검색 규칙 안내</span>
+                        </button>
+                    </div>
+
+                    <div id="searchGuideBox" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-3 text-[11px] sm:text-xs text-slate-600 space-y-1 leading-relaxed">
+                        <div>• <b>띄어쓰기</b> (<code class="bg-white px-1 py-0.5 rounded border border-slate-200">리센느 최고</code>): 두 단어가 <b>모두</b> 포함된 글 (AND)</div>
+                        <div>• <b>쉼표(,)</b> 또는 <b>OR</b> (<code class="bg-white px-1 py-0.5 rounded border border-slate-200">메이, 리브</code>): 둘 중 <b>하나라도</b> 포함된 글 (OR)</div>
+                        <div>• <b>큰따옴표("")</b> (<code class="bg-white px-1 py-0.5 rounded border border-slate-200">"리센느 최고"</code>): 띄어쓰기·쉼표로 쪼개지 않고 안의 문구 그대로 검색</div>
+                        <div>• <b>문구 그대로 일치</b> 체크: 따옴표(<code class="bg-white px-1 py-0.5 rounded border border-slate-200">""</code>)·쉼표·띄어쓰기까지 쪼개지 않고 입력한 문자열 그대로 검색</div>
+                    </div>
+
                     <!-- 모바일 친화적 날짜 퀵 필터 (가로 스크롤 Chip) -->
                     <div class="pt-2 border-t border-slate-100">
                         <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
@@ -703,7 +723,8 @@
             try {
                 const params = new URLSearchParams({
                     q: currentParams.q || '',
-                    sub_q: currentParams.sub_q || ''
+                    sub_q: currentParams.sub_q || '',
+                    exact: currentParams.exact || ''
                 });
                 const resp = await fetch(`/api/post/${postId}/content?${params.toString()}`);
                 const data = await resp.json();
@@ -761,7 +782,8 @@
             sub_target: "{{ sub_target }}",
             period: "{{ period }}",
             start_date: "{{ start_date }}",
-            end_date: "{{ end_date }}"
+            end_date: "{{ end_date }}",
+            exact: "{{ '1' if exact else '' }}"
         };
 
         function renderCard(item) {

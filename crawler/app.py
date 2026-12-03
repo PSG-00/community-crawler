@@ -1500,7 +1500,7 @@ def admin_author_profile(request: Request, author_code: str):
     for idx, (nk, f_dt, l_dt, n_cnt) in enumerate(nick_rows):
         nicknames.append({
             "nickname": nk,
-            "is_current": (idx == 0 or nk == latest_nick),
+            "is_current": (idx == 0),
             "first_seen": f_dt.strftime("%Y-%m-%d %H:%M") if f_dt else "",
             "last_seen": l_dt.strftime("%Y-%m-%d %H:%M") if l_dt else "",
             "post_count": n_cnt,

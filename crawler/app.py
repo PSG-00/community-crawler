@@ -1423,9 +1423,9 @@ def admin_author_profile(request: Request, author_code: str):
 
             cur.execute("""
                 SELECT nickname, first_seen_at, last_seen_at, post_count
-                FROM author_nickname_history
+                FROM author_nickname_sessions
                 WHERE author_code = %s
-                ORDER BY last_seen_at DESC, post_count DESC
+                ORDER BY last_seen_at DESC, session_id DESC
             """, (acode,))
             nick_rows = cur.fetchall()
 
@@ -1438,20 +1438,36 @@ def admin_author_profile(request: Request, author_code: str):
                     ON CONFLICT (author_code) DO NOTHING
                 """, (acode, latest_nick, min_90d, max_90d, cnt_90d))
                 cur.execute("""
-                    INSERT INTO author_nickname_history (author_code, nickname, first_seen_at, last_seen_at, post_count)
+                    WITH ordered AS (
+                        SELECT
+                            author_code,
+                            nickname,
+                            created_at,
+                            post_id,
+                            CASE WHEN LAG(nickname) OVER (PARTITION BY author_code ORDER BY created_at ASC, post_id ASC) = nickname THEN 0 ELSE 1 END AS is_new
+                        FROM dc_posts
+                        WHERE gallery_id = 'rescene1' AND author_code = %s AND nickname IS NOT NULL AND nickname != ''
+                    ),
+                    grouped AS (
+                        SELECT
+                            author_code,
+                            nickname,
+                            created_at,
+                            SUM(is_new) OVER (PARTITION BY author_code ORDER BY created_at ASC, post_id ASC) AS grp
+                        FROM ordered
+                    )
+                    INSERT INTO author_nickname_sessions (author_code, nickname, first_seen_at, last_seen_at, post_count)
                     SELECT author_code, nickname, MIN(created_at), MAX(created_at), COUNT(*)
-                    FROM dc_posts
-                    WHERE gallery_id = 'rescene1' AND author_code = %s AND nickname IS NOT NULL AND nickname != ''
-                    GROUP BY author_code, nickname
-                    ON CONFLICT (author_code, nickname) DO NOTHING
+                    FROM grouped
+                    GROUP BY author_code, grp, nickname
                 """, (acode,))
                 conn.commit()
                 prof = (latest_nick, min_90d, max_90d, cnt_90d)
                 cur.execute("""
                     SELECT nickname, first_seen_at, last_seen_at, post_count
-                    FROM author_nickname_history
+                    FROM author_nickname_sessions
                     WHERE author_code = %s
-                    ORDER BY last_seen_at DESC, post_count DESC
+                    ORDER BY last_seen_at DESC, session_id DESC
                 """, (acode,))
                 nick_rows = cur.fetchall()
 
@@ -1559,7 +1575,7 @@ def _profile_backfill_worker(resume_page: int = 0, resume_cutoff: int = 0):
             # 1. 현재 dc_posts 기준으로 프로필/닉네임 이력 초기화 후 9월 이후 최소 post_id 확인
             with get_db() as conn:
                 with conn.cursor() as cur:
-                    cur.execute("TRUNCATE author_profiles, author_nickname_history")
+                    cur.execute("TRUNCATE author_profiles, author_nickname_sessions")
                     cur.execute("""
                         INSERT INTO author_profiles (author_code, latest_nickname, first_post_at, first_post_id, first_post_title, last_post_at, total_posts_seen, updated_at)
                         SELECT
@@ -1578,20 +1594,32 @@ def _profile_backfill_worker(resume_page: int = 0, resume_cutoff: int = 0):
                         GROUP BY author_code
                     """)
                     cur.execute("""
-                        INSERT INTO author_nickname_history (author_code, nickname, first_seen_at, last_seen_at, post_count)
-                        SELECT
-                            author_code,
-                            nickname,
-                            MIN(created_at),
-                            MAX(created_at),
-                            COUNT(*)
-                        FROM dc_posts
-                        WHERE gallery_id = 'rescene1'
-                          AND author_code IS NOT NULL
-                          AND author_code != ''
-                          AND nickname IS NOT NULL
-                          AND nickname != ''
-                        GROUP BY author_code, nickname
+                        WITH ordered AS (
+                            SELECT
+                                author_code,
+                                nickname,
+                                created_at,
+                                post_id,
+                                CASE WHEN LAG(nickname) OVER (PARTITION BY author_code ORDER BY created_at ASC, post_id ASC) = nickname THEN 0 ELSE 1 END AS is_new
+                            FROM dc_posts
+                            WHERE gallery_id = 'rescene1'
+                              AND author_code IS NOT NULL
+                              AND author_code != ''
+                              AND nickname IS NOT NULL
+                              AND nickname != ''
+                        ),
+                        grouped AS (
+                            SELECT
+                                author_code,
+                                nickname,
+                                created_at,
+                                SUM(is_new) OVER (PARTITION BY author_code ORDER BY created_at ASC, post_id ASC) AS grp
+                            FROM ordered
+                        )
+                        INSERT INTO author_nickname_sessions (author_code, nickname, first_seen_at, last_seen_at, post_count)
+                        SELECT author_code, nickname, MIN(created_at), MAX(created_at), COUNT(*)
+                        FROM grouped
+                        GROUP BY author_code, grp, nickname
                     """)
                     cur.execute("SELECT MIN(post_id) FROM dc_posts WHERE gallery_id = 'rescene1' AND created_at >= '2026-09-01'")
                     row = cur.fetchone()
@@ -1622,10 +1650,10 @@ def _profile_backfill_worker(resume_page: int = 0, resume_cutoff: int = 0):
         consecutive_same = 0
 
         prof_buf = {}
-        nick_buf = {}
+        hist_events = []
 
         def flush_buffers():
-            if not prof_buf and not nick_buf:
+            if not prof_buf and not hist_events:
                 return
             with get_db() as conn:
                 with conn.cursor() as cur:
@@ -1647,19 +1675,55 @@ def _profile_backfill_worker(resume_page: int = 0, resume_cutoff: int = 0):
                                 updated_at = NOW();
                         """, p_rows, template="(%s, %s, %s, %s, %s, %s, %s, NOW())")
                         PROFILE_BACKFILL_STATE["updated_profiles"] += len(p_rows)
-                    if nick_buf:
-                        n_rows = [(ac, nk, v[0], v[1], v[2]) for (ac, nk), v in nick_buf.items()]
-                        execute_values(cur, """
-                            INSERT INTO author_nickname_history (author_code, nickname, first_seen_at, last_seen_at, post_count)
-                            VALUES %s
-                            ON CONFLICT (author_code, nickname) DO UPDATE SET
-                                first_seen_at = LEAST(author_nickname_history.first_seen_at, EXCLUDED.first_seen_at),
-                                last_seen_at = GREATEST(author_nickname_history.last_seen_at, EXCLUDED.last_seen_at),
-                                post_count = author_nickname_history.post_count + EXCLUDED.post_count;
-                        """, n_rows)
+                    if hist_events:
+                        acodes = list({ev[0] for ev in hist_events})
+                        cur.execute("""
+                            SELECT DISTINCT ON (author_code) session_id, author_code, nickname, first_seen_at, last_seen_at
+                            FROM author_nickname_sessions
+                            WHERE author_code = ANY(%s)
+                            ORDER BY author_code, first_seen_at ASC, session_id ASC
+                        """, (acodes,))
+                        earliest_sess = {r[1]: {"sid": r[0], "nick": r[2], "first": r[3], "last": r[4]} for r in cur.fetchall()}
+
+                        # 시간 역순(최신 -> 과거)으로 정렬하며 이전 닉네임 세션과 연속성 판별
+                        hist_events.sort(key=lambda x: (x[2], x[3]), reverse=True)
+                        updates = {}
+                        inserts = []
+                        for ac, nk, dt, _ in hist_events:
+                            es = earliest_sess.get(ac)
+                            if es and es["nick"] == nk:
+                                if dt < es["first"]:
+                                    es["first"] = dt
+                                if es["sid"] is not None:
+                                    prev_u = updates.get(es["sid"])
+                                    if prev_u:
+                                        prev_u[0] = min(prev_u[0], es["first"])
+                                        prev_u[1] += 1
+                                    else:
+                                        updates[es["sid"]] = [es["first"], 1]
+                                else:
+                                    ins = inserts[es["idx"]]
+                                    ins[2] = min(ins[2], dt)
+                                    ins[4] += 1
+                            else:
+                                idx = len(inserts)
+                                inserts.append([ac, nk, dt, dt, 1])
+                                earliest_sess[ac] = {"sid": None, "nick": nk, "first": dt, "last": dt, "idx": idx}
+
+                        for sid, (first_dt, cnt_inc) in updates.items():
+                            cur.execute(
+                                "UPDATE author_nickname_sessions SET first_seen_at = LEAST(first_seen_at, %s), post_count = post_count + %s WHERE session_id = %s",
+                                (first_dt, cnt_inc, sid)
+                            )
+                        if inserts:
+                            execute_values(
+                                cur,
+                                "INSERT INTO author_nickname_sessions (author_code, nickname, first_seen_at, last_seen_at, post_count) VALUES %s",
+                                [tuple(x) for x in inserts]
+                            )
                 conn.commit()
             prof_buf.clear()
-            nick_buf.clear()
+            hist_events.clear()
 
         while True:
             posts = parse_list_page("rescene1", page=page)
@@ -1716,16 +1780,7 @@ def _profile_backfill_worker(resume_page: int = 0, resume_cutoff: int = 0):
                     cur_p[3] += 1
 
                 if nick_clean:
-                    nk = (acode, nick_clean)
-                    cur_n = nick_buf.get(nk)
-                    if not cur_n:
-                        nick_buf[nk] = [dt, dt, 1]
-                    else:
-                        if dt < cur_n[0]:
-                            cur_n[0] = dt
-                        if dt > cur_n[1]:
-                            cur_n[1] = dt
-                        cur_n[2] += 1
+                    hist_events.append((acode, nick_clean, dt, pid))
 
             if page % 15 == 0:
                 flush_buffers()

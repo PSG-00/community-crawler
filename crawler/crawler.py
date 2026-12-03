@@ -113,7 +113,7 @@ def save_metadata_batch(records):
 
             if count > 0:
                 prof_map = {}
-                nick_map = {}
+                post_events = []
                 for r in records:
                     pid, _, tit, _, nick, acode, dt = r
                     if not acode or not dt:
@@ -134,16 +134,7 @@ def save_metadata_batch(records):
                         cur_p[3] += 1
 
                     if nick_clean:
-                        nk = (acode, nick_clean)
-                        cur_n = nick_map.get(nk)
-                        if not cur_n:
-                            nick_map[nk] = [dt, dt, 1]
-                        else:
-                            if dt < cur_n[0]:
-                                cur_n[0] = dt
-                            if dt > cur_n[1]:
-                                cur_n[1] = dt
-                            cur_n[2] += 1
+                        post_events.append((acode, nick_clean, dt, pid))
 
                 if prof_map:
                     prof_rows = [(ac, v[0], v[1], v[4], v[5], v[2], v[3]) for ac, v in prof_map.items()]
@@ -163,16 +154,51 @@ def save_metadata_batch(records):
                             updated_at = NOW();
                     """, prof_rows, template="(%s, %s, %s, %s, %s, %s, %s, NOW())")
 
-                if nick_map:
-                    nick_rows = [(ac, nk, v[0], v[1], v[2]) for (ac, nk), v in nick_map.items()]
-                    execute_values(cur, """
-                        INSERT INTO author_nickname_history (author_code, nickname, first_seen_at, last_seen_at, post_count)
-                        VALUES %s
-                        ON CONFLICT (author_code, nickname) DO UPDATE SET
-                            first_seen_at = LEAST(author_nickname_history.first_seen_at, EXCLUDED.first_seen_at),
-                            last_seen_at = GREATEST(author_nickname_history.last_seen_at, EXCLUDED.last_seen_at),
-                            post_count = author_nickname_history.post_count + EXCLUDED.post_count;
-                    """, nick_rows)
+                if post_events:
+                    acodes = list({ev[0] for ev in post_events})
+                    cur.execute("""
+                        SELECT DISTINCT ON (author_code) session_id, author_code, nickname, first_seen_at, last_seen_at
+                        FROM author_nickname_sessions
+                        WHERE author_code = ANY(%s)
+                        ORDER BY author_code, last_seen_at DESC, session_id DESC
+                    """, (acodes,))
+                    latest_sess = {r[1]: {"sid": r[0], "nick": r[2], "first": r[3], "last": r[4]} for r in cur.fetchall()}
+
+                    post_events.sort(key=lambda x: (x[2], x[3]))
+                    updates = {}
+                    inserts = []
+                    for ac, nk, dt, _ in post_events:
+                        ls = latest_sess.get(ac)
+                        if ls and ls["nick"] == nk:
+                            if dt > ls["last"]:
+                                ls["last"] = dt
+                            if ls["sid"] is not None:
+                                prev_u = updates.get(ls["sid"])
+                                if prev_u:
+                                    prev_u[0] = max(prev_u[0], ls["last"])
+                                    prev_u[1] += 1
+                                else:
+                                    updates[ls["sid"]] = [ls["last"], 1]
+                            else:
+                                ins = inserts[ls["idx"]]
+                                ins[3] = max(ins[3], dt)
+                                ins[4] += 1
+                        else:
+                            idx = len(inserts)
+                            inserts.append([ac, nk, dt, dt, 1])
+                            latest_sess[ac] = {"sid": None, "nick": nk, "first": dt, "last": dt, "idx": idx}
+
+                    for sid, (last_dt, cnt_inc) in updates.items():
+                        cur.execute(
+                            "UPDATE author_nickname_sessions SET last_seen_at = GREATEST(last_seen_at, %s), post_count = post_count + %s WHERE session_id = %s",
+                            (last_dt, cnt_inc, sid)
+                        )
+                    if inserts:
+                        execute_values(
+                            cur,
+                            "INSERT INTO author_nickname_sessions (author_code, nickname, first_seen_at, last_seen_at, post_count) VALUES %s",
+                            [tuple(x) for x in inserts]
+                        )
         conn.commit()
     return count
 

@@ -161,15 +161,16 @@ def init_db():
     ALTER TABLE author_profiles ADD COLUMN IF NOT EXISTS first_post_id BIGINT;
     ALTER TABLE author_profiles ADD COLUMN IF NOT EXISTS first_post_title TEXT DEFAULT '';
 
-    CREATE TABLE IF NOT EXISTS author_nickname_history (
+    CREATE TABLE IF NOT EXISTS author_nickname_sessions (
+        session_id SERIAL PRIMARY KEY,
         author_code VARCHAR(50) NOT NULL,
         nickname VARCHAR(100) NOT NULL,
         first_seen_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
         last_seen_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
-        post_count INTEGER NOT NULL DEFAULT 1,
-        PRIMARY KEY (author_code, nickname)
+        post_count INTEGER NOT NULL DEFAULT 1
     );
-    CREATE INDEX IF NOT EXISTS idx_author_nick_hist_code ON author_nickname_history (author_code, last_seen_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_author_nick_sess_code ON author_nickname_sessions (author_code, last_seen_at DESC, session_id DESC);
+    CREATE INDEX IF NOT EXISTS idx_author_nick_sess_first ON author_nickname_sessions (author_code, first_seen_at ASC, session_id ASC);
     """
     with get_db() as conn:
         with conn.cursor() as cur:
@@ -210,21 +211,32 @@ def init_db():
                       AND ap.first_post_id IS NULL;
                 """)
                 cur.execute("""
-                    INSERT INTO author_nickname_history (author_code, nickname, first_seen_at, last_seen_at, post_count)
-                    SELECT
-                        author_code,
-                        nickname,
-                        MIN(created_at),
-                        MAX(created_at),
-                        COUNT(*)
-                    FROM dc_posts
-                    WHERE gallery_id = 'rescene1'
-                      AND author_code IS NOT NULL
-                      AND author_code != ''
-                      AND nickname IS NOT NULL
-                      AND nickname != ''
-                    GROUP BY author_code, nickname
-                    ON CONFLICT (author_code, nickname) DO NOTHING
+                    WITH ordered AS (
+                        SELECT
+                            author_code,
+                            nickname,
+                            created_at,
+                            post_id,
+                            CASE WHEN LAG(nickname) OVER (PARTITION BY author_code ORDER BY created_at ASC, post_id ASC) = nickname THEN 0 ELSE 1 END AS is_new
+                        FROM dc_posts
+                        WHERE gallery_id = 'rescene1'
+                          AND author_code IS NOT NULL
+                          AND author_code != ''
+                          AND nickname IS NOT NULL
+                          AND nickname != ''
+                    ),
+                    grouped AS (
+                        SELECT
+                            author_code,
+                            nickname,
+                            created_at,
+                            SUM(is_new) OVER (PARTITION BY author_code ORDER BY created_at ASC, post_id ASC) AS grp
+                        FROM ordered
+                    )
+                    INSERT INTO author_nickname_sessions (author_code, nickname, first_seen_at, last_seen_at, post_count)
+                    SELECT author_code, nickname, MIN(created_at), MAX(created_at), COUNT(*)
+                    FROM grouped
+                    GROUP BY author_code, grp, nickname
                 """)
                 print("✅ author_profiles 초기 백필 완료!")
         conn.commit()

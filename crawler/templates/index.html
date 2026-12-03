@@ -66,17 +66,17 @@
             </div>
         </div>
 
-        <!-- 50:50 분할 네비게이션 탭 (상단 NAVBAR 반절 분할) -->
+        <!-- 3분할 네비게이션 탭 -->
         <div class="max-w-4xl mx-auto px-2.5 pt-1.5 pb-2">
-            <div class="grid grid-cols-2 p-1 bg-indigo-900/60 backdrop-blur-xs rounded-xl border border-indigo-600/50 text-xs sm:text-sm font-semibold">
-                <!-- 탭 1: 아카이브 검색 (50%) -->
+            <div class="grid grid-cols-3 p-1 bg-indigo-900/60 backdrop-blur-xs rounded-xl border border-indigo-600/50 text-xs sm:text-sm font-semibold">
+                <!-- 탭 1: 아카이브 검색 -->
                 <button type="button" id="tabBtnSearch" onclick="switchMainTab('search')"
-                        class="w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap {% if active_tab != 'topics' %}bg-white text-indigo-700 shadow-sm font-bold{% else %}text-indigo-200 hover:text-white font-medium{% endif %}">
+                        class="w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap {% if active_tab not in ('topics', 'si') %}bg-white text-indigo-700 shadow-sm font-bold{% else %}text-indigo-200 hover:text-white font-medium{% endif %}">
                     <i class="fa-solid fa-magnifying-glass text-xs"></i>
                     <span>게시글 검색</span>
                 </button>
 
-                <!-- 탭 2: 실시간 트렌드 (50%) -->
+                <!-- 탭 2: 실시간 트렌드 -->
                 <button type="button" id="tabBtnTopics" onclick="switchMainTab('topics')"
                         class="w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap {% if active_tab == 'topics' %}bg-white text-indigo-700 shadow-sm font-bold{% else %}text-indigo-200 hover:text-white font-medium{% endif %}">
                     <span class="relative flex h-2 w-2">
@@ -87,6 +87,13 @@
                     {% if recent_topics %}
                     <span class="text-[10px] bg-amber-400 text-indigo-950 font-bold px-1.5 py-0.2 rounded-full font-mono">{{ recent_topics|length }}</span>
                     {% endif %}
+                </button>
+
+                <!-- 탭 3: 멤버시 정시 통계 -->
+                <button type="button" id="tabBtnSi" onclick="switchMainTab('si')"
+                        class="w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap {% if active_tab == 'si' %}bg-white text-indigo-700 shadow-sm font-bold{% else %}text-indigo-200 hover:text-white font-medium{% endif %}">
+                    <i class="fa-regular fa-clock text-xs text-emerald-300"></i>
+                    <span>멤버시 정시</span>
                 </button>
             </div>
         </div>
@@ -438,7 +445,33 @@
             {% endif %}
         </div>
 
+        <!-- ========================================================= -->
+        <!-- 뷰 3: 멤버시 · 데뷔시 정시 집계 (최근 7일)                    -->
+        <!-- ========================================================= -->
+        <div id="viewMemberSi" class="{% if active_tab != 'si' %}hidden{% endif %} space-y-4">
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <h2 class="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
+                        <i class="fa-regular fa-clock text-indigo-600"></i>
+                        <span>최근 7일 멤버시 · 데뷔시 정시 현황</span>
+                    </h2>
+                    <p class="text-xs text-slate-500 mt-1 break-keep">
+                        각 정시(오전/오후) 1분 동안 제목이 <b>'~시'</b>로 끝나는 글 개수와 참여 인원(중복 작성자 제외)을 집계합니다. 셀을 누르면 해당 분의 글을 바로 볼 수 있습니다.
+                    </p>
+                </div>
+                <button type="button" onclick="loadMemberSi(true)"
+                        class="self-end sm:self-auto shrink-0 bg-indigo-50 hover:bg-indigo-600 hover:text-white text-indigo-700 border border-indigo-200 text-xs font-bold px-3 py-2 rounded-xl transition flex items-center gap-1.5 cursor-pointer">
+                    <i id="siRefreshIcon" class="fa-solid fa-rotate-right"></i>
+                    <span>새로고침</span>
+                </button>
+            </div>
 
+            <div id="memberSiContainer" class="space-y-3">
+                <div class="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-400 text-sm">
+                    <i class="fa-solid fa-spinner fa-spin mr-1.5 text-indigo-500"></i>정시 기록을 집계하는 중입니다...
+                </div>
+            </div>
+        </div>
 
     </main>
 
@@ -448,33 +481,134 @@
     </footer>
 
     <script>
-        // ================= 상단 50:50 네비게이션 탭 전환 =================
+        // ================= 상단 3분할 네비게이션 탭 전환 =================
+        let memberSiLoaded = false;
         function switchMainTab(tab) {
             const viewSearch = document.getElementById('viewSearch');
             const viewTopics = document.getElementById('viewTopics');
+            const viewSi = document.getElementById('viewMemberSi');
             const btnSearch = document.getElementById('tabBtnSearch');
             const btnTopics = document.getElementById('tabBtnTopics');
+            const btnSi = document.getElementById('tabBtnSi');
+
+            const activeCls = "w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap bg-white text-indigo-700 shadow-sm font-bold text-xs sm:text-sm";
+            const inactiveCls = "w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap text-indigo-200 hover:text-white font-medium text-xs sm:text-sm";
+
+            if (viewSearch) viewSearch.classList.add('hidden');
+            if (viewTopics) viewTopics.classList.add('hidden');
+            if (viewSi) viewSi.classList.add('hidden');
+            if (btnSearch) btnSearch.className = inactiveCls;
+            if (btnTopics) btnTopics.className = inactiveCls;
+            if (btnSi) btnSi.className = inactiveCls;
 
             if (tab === 'topics') {
-                viewSearch.classList.add('hidden');
-                viewTopics.classList.remove('hidden');
-
-                btnTopics.className = "w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 bg-white text-indigo-700 shadow-sm font-bold text-xs sm:text-sm";
-                btnSearch.className = "w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 text-indigo-200 hover:text-white font-medium text-xs sm:text-sm";
-
-                if (window.location.hash !== '#topics') {
-                    history.replaceState(null, '', '#topics');
-                }
+                if (viewTopics) viewTopics.classList.remove('hidden');
+                if (btnTopics) btnTopics.className = activeCls;
+                if (window.location.hash !== '#topics') history.replaceState(null, '', '#topics');
+            } else if (tab === 'si') {
+                if (viewSi) viewSi.classList.remove('hidden');
+                if (btnSi) btnSi.className = activeCls;
+                if (window.location.hash !== '#si') history.replaceState(null, '', '#si');
+                if (!memberSiLoaded) loadMemberSi();
             } else {
-                viewTopics.classList.add('hidden');
-                viewSearch.classList.remove('hidden');
-
-                btnSearch.className = "w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 bg-white text-indigo-700 shadow-sm font-bold text-xs sm:text-sm";
-                btnTopics.className = "w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 text-indigo-200 hover:text-white font-medium text-xs sm:text-sm";
-
-                if (window.location.hash === '#topics') {
+                if (viewSearch) viewSearch.classList.remove('hidden');
+                if (btnSearch) btnSearch.className = activeCls;
+                if (window.location.hash === '#topics' || window.location.hash === '#si') {
                     history.replaceState(null, '', window.location.pathname + window.location.search);
                 }
+            }
+        }
+
+        async function loadMemberSi(force = false) {
+            const container = document.getElementById('memberSiContainer');
+            const icon = document.getElementById('siRefreshIcon');
+            if (!container) return;
+            if (icon && force) icon.classList.add('fa-spin');
+
+            try {
+                const resp = await fetch('/api/member-si?days=7');
+                const data = await resp.json();
+                memberSiLoaded = true;
+                const slots = data.slots || [];
+                const daily = data.daily || [];
+
+                const renderCell = (p, label) => {
+                    if (p.is_future) {
+                        return `<div class="text-[11px] text-slate-300 font-mono">${label} ${p.time} · -</div>`;
+                    }
+                    const url = `/?period=custom&start_date=${encodeURIComponent(p.search_dt)}&end_date=${encodeURIComponent(p.search_dt)}`;
+                    const hasData = p.si_count > 0;
+                    const cntCls = hasData ? 'text-indigo-700 font-extrabold' : 'text-slate-400';
+                    const bgCls = hasData ? 'bg-indigo-50/70 hover:bg-indigo-100 border-indigo-200/80' : 'bg-slate-50 hover:bg-slate-100 border-slate-200/60';
+                    return `
+                    <a href="${url}" target="_blank" title="전체 ${p.raw_count}건 중 '~시'로 끝나는 글 ${p.si_count}건 (참여 ${p.unique_authors}명)"
+                       class="flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg border ${bgCls} transition text-[11px]">
+                        <span class="text-slate-500 font-mono">${label} ${p.time}</span>
+                        <span class="${cntCls} font-mono whitespace-nowrap">${p.si_count}건 <span class="text-[10px] font-medium text-slate-500">(${p.unique_authors}명)</span></span>
+                    </a>`;
+                };
+
+                // 데스크톱 표 + 모바일 카드 통합 반응형 렌더링
+                const desktopTable = `
+                <div class="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-x-auto">
+                    <table class="w-full text-xs text-left">
+                        <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+                            <tr>
+                                <th class="py-2.5 px-3 font-bold whitespace-nowrap">날짜</th>
+                                ${slots.map(s => `
+                                <th class="py-2.5 px-2 font-bold text-center whitespace-nowrap">
+                                    <div>${s.name}</div>
+                                    <div class="text-[10px] font-normal text-slate-400 font-mono">${s.am} / ${s.pm}</div>
+                                </th>`).join('')}
+                                <th class="py-2.5 px-3 font-bold text-right whitespace-nowrap">일 합계</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            ${daily.map(day => `
+                            <tr class="${day.is_today ? 'bg-amber-50/30' : 'hover:bg-slate-50/60'}">
+                                <td class="py-2.5 px-3 font-bold text-slate-800 whitespace-nowrap">
+                                    ${day.label}
+                                    ${day.is_today ? '<span class="ml-1 text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-bold">오늘</span>' : ''}
+                                </td>
+                                ${day.slots.map(sl => `
+                                <td class="py-2 px-1.5 space-y-1 min-w-[125px]">
+                                    ${renderCell(sl.am, '오전')}
+                                    ${renderCell(sl.pm, '오후')}
+                                </td>`).join('')}
+                                <td class="py-2.5 px-3 text-right font-extrabold text-indigo-700 font-mono whitespace-nowrap">${day.day_si_total.toLocaleString()}건</td>
+                            </tr>`).join('')}
+                        </tbody>
+                    </table>
+                </div>`;
+
+                const mobileCards = `
+                <div class="md:hidden space-y-3">
+                    ${daily.map(day => `
+                    <div class="bg-white rounded-2xl border ${day.is_today ? 'border-amber-300' : 'border-slate-200'} p-3.5 shadow-2xs space-y-2.5">
+                        <div class="flex items-center justify-between">
+                            <div class="font-extrabold text-sm text-slate-900">
+                                ${day.label}
+                                ${day.is_today ? '<span class="ml-1 text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-bold">오늘</span>' : ''}
+                            </div>
+                            <span class="text-xs font-extrabold text-indigo-700 font-mono">총 ${day.day_si_total.toLocaleString()}건</span>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            ${day.slots.map(sl => `
+                            <div class="border border-slate-100 rounded-xl p-2 bg-slate-50/50 space-y-1">
+                                <div class="text-xs font-bold text-slate-700">${sl.name}</div>
+                                ${renderCell(sl.am, '오전')}
+                                ${renderCell(sl.pm, '오후')}
+                            </div>`).join('')}
+                        </div>
+                    </div>`).join('')}
+                </div>`;
+
+                container.innerHTML = desktopTable + mobileCards;
+            } catch (err) {
+                console.error("멤버시 로드 실패:", err);
+                container.innerHTML = `<div class="bg-white rounded-2xl border border-rose-200 p-8 text-center text-rose-500 text-sm">정시 데이터를 불러오지 못했습니다.</div>`;
+            } finally {
+                if (icon) icon.classList.remove('fa-spin');
             }
         }
 
@@ -482,6 +616,8 @@
         window.addEventListener('DOMContentLoaded', () => {
             if (window.location.hash === '#topics') {
                 switchMainTab('topics');
+            } else if (window.location.hash === '#si' || '{{ active_tab }}' === 'si') {
+                switchMainTab('si');
             }
         });
 

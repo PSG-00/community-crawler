@@ -554,7 +554,7 @@ def index(
             "period": period,
             "start_date": start_date or "",
             "end_date": end_date or "",
-            "active_tab": tab if tab in ("search", "topics") else "search",
+            "active_tab": tab if tab in ("search", "topics", "si") else "search",
             "results": search_data["results"],
             "total_count": search_data["total_count"],
             "elapsed_ms": search_data["elapsed_ms"],
@@ -570,6 +570,93 @@ def index(
 def api_topics(limit: int = Query(24, ge=1, le=60)):
     """실시간 토픽 타임라인 API"""
     return {"topics": get_recent_topics(limit)}
+
+
+MEMBER_SI_SLOTS = [
+    {"key": "debut", "name": "데뷔시", "am": (3, 26), "pm": (15, 26)},
+    {"key": "woni", "name": "원이시", "am": (5, 25), "pm": (17, 25)},
+    {"key": "may", "name": "메이시", "am": (8, 19), "pm": (20, 19)},
+    {"key": "liv", "name": "리브시", "am": (10, 11), "pm": (22, 11)},
+    {"key": "zena", "name": "제나시", "am": (11, 27), "pm": (23, 27)},
+    {"key": "minami", "name": "미나미시", "am": (11, 29), "pm": (23, 29)},
+]
+
+
+@app.get("/api/member-si")
+def api_member_si(days: int = Query(7, ge=1, le=14)):
+    """최근 N일간 멤버시·데뷔시 오전/오후 정시 글 개수('~시'로 끝나는 제목 기준) 및 참여 인원 집계"""
+    now_kst = datetime.now(KST).replace(tzinfo=None)
+    today_date = now_kst.date()
+    start_date = today_date - timedelta(days=days - 1)
+    start_dt = datetime.combine(start_date, datetime.min.time())
+
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT
+                    DATE(created_at) AS d,
+                    EXTRACT(HOUR FROM created_at)::int AS hh,
+                    EXTRACT(MINUTE FROM created_at)::int AS mm,
+                    COUNT(*) AS raw_count,
+                    COUNT(*) FILTER (WHERE btrim(title) ~ '시$') AS si_count,
+                    COUNT(DISTINCT COALESCE(NULLIF(author_code, ''), nickname)) FILTER (WHERE btrim(title) ~ '시$') AS unique_authors
+                FROM dc_posts
+                WHERE is_deleted = FALSE
+                  AND created_at >= %s
+                  AND (
+                      (EXTRACT(HOUR FROM created_at) IN (3, 15) AND EXTRACT(MINUTE FROM created_at) = 26) OR
+                      (EXTRACT(HOUR FROM created_at) IN (5, 17) AND EXTRACT(MINUTE FROM created_at) = 25) OR
+                      (EXTRACT(HOUR FROM created_at) IN (8, 20) AND EXTRACT(MINUTE FROM created_at) = 19) OR
+                      (EXTRACT(HOUR FROM created_at) IN (10, 22) AND EXTRACT(MINUTE FROM created_at) = 11) OR
+                      (EXTRACT(HOUR FROM created_at) IN (11, 23) AND EXTRACT(MINUTE FROM created_at) IN (27, 29))
+                  )
+                GROUP BY 1, 2, 3
+            """, (start_dt,))
+            rows = cur.fetchall()
+
+    grid = {(r[0], r[1], r[2]): (r[3], r[4], r[5]) for r in rows}
+    weekdays = ["월", "화", "수", "목", "금", "토", "일"]
+
+    daily_list = []
+    for i in range(days):
+        d = today_date - timedelta(days=i)
+        d_str = d.strftime("%Y-%m-%d")
+        d_label = f"{d.strftime('%m/%d')} ({weekdays[d.weekday()]})"
+        slots_data = []
+        day_si_total = 0
+
+        for slot in MEMBER_SI_SLOTS:
+            entry = {"key": slot["key"], "name": slot["name"]}
+            for period_key in ("am", "pm"):
+                hh, mm = slot[period_key]
+                raw_cnt, si_cnt, uniq_cnt = grid.get((d, hh, mm), (0, 0, 0))
+                slot_dt = datetime(d.year, d.month, d.day, hh, mm)
+                is_future = slot_dt > now_kst
+                day_si_total += si_cnt
+                entry[period_key] = {
+                    "time": f"{hh:02d}:{mm:02d}",
+                    "si_count": si_cnt,
+                    "unique_authors": uniq_cnt,
+                    "raw_count": raw_cnt,
+                    "search_dt": f"{d_str}T{hh:02d}:{mm:02d}",
+                    "is_future": is_future,
+                }
+            slots_data.append(entry)
+
+        daily_list.append({
+            "date": d_str,
+            "label": d_label,
+            "is_today": (d == today_date),
+            "day_si_total": day_si_total,
+            "slots": slots_data,
+        })
+
+    return {
+        "days": days,
+        "updated_at": now_kst.strftime("%m/%d %H:%M"),
+        "slots": [{"key": s["key"], "name": s["name"], "am": f"{s['am'][0]:02d}:{s['am'][1]:02d}", "pm": f"{s['pm'][0]:02d}:{s['pm'][1]:02d}"} for s in MEMBER_SI_SLOTS],
+        "daily": daily_list,
+    }
 
 @app.get("/api/search")
 def api_search(

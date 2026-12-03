@@ -481,7 +481,7 @@
                             최근 글 작성일 기준으로 <b>🟢 활동중(&lt;3일)</b> · <b class="text-amber-600">🟠 3일+ 미작성</b> · <b class="text-rose-600">🔴 7일+ 미작성</b> · <b class="text-slate-500">⚫ 30일+ 미작성</b> 상태로 구분합니다.
                         </p>
                     </div>
-                    <button type="button" onclick="loadActivityMap(1, false)"
+                    <button type="button" onclick="loadActivityMap(1, false, true)"
                             class="self-end sm:self-auto p-1.5 px-2.5 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 border border-slate-200 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1">
                         <i class="fa-solid fa-rotate-right"></i>
                         <span>새로고침</span>
@@ -520,7 +520,7 @@
                 <!-- 검색 및 상세 필터 -->
                 <form onsubmit="searchActivityMap(event)" class="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-slate-100">
                     <div class="sm:col-span-5 flex gap-1.5">
-                        <input type="text" id="actSearchInput" placeholder="식별코드 또는 닉네임 검색..."
+                        <input type="text" id="actSearchInput" placeholder="식별코드 또는 닉네임 (쉼표 , 로 여러명 OR 검색)"
                                class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:border-indigo-600">
                         <button type="submit" class="bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs px-3.5 py-2 rounded-xl cursor-pointer shrink-0">검색</button>
                     </div>
@@ -1518,7 +1518,7 @@
             loadActivityMap(1, false);
         }
 
-        async function loadActivityMap(page = 1, append = false) {
+        async function loadActivityMap(page = 1, append = false, refresh = false) {
             const grid = document.getElementById('activityMapGrid');
             const loader = document.getElementById('activityScrollLoader');
             const endEl = document.getElementById('activityScrollEnd');
@@ -1549,7 +1549,8 @@
                     min_posts: minPosts,
                     sort: sort,
                     days: 90,
-                    page: page
+                    page: page,
+                    refresh: refresh ? 1 : 0
                 });
                 const res = await fetch(`/api/admin/author-activity?${params.toString()}`);
                 if (!res.ok) throw new Error('Failed');

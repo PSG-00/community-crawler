@@ -1176,6 +1176,56 @@ def admin_top_authors(request: Request, days: int = Query(0, ge=0, le=90)):
     return {"top_authors": top_authors, "days": days}
 
 
+_ACTIVITY_BASE_CACHE = {}
+
+
+def _get_activity_base_rows(days: int, force_refresh: bool = False):
+    """최근 N일간 모든 author_code 집계를 1회만 조회해 90초간 메모리 캐싱"""
+    now_ts = time.time()
+    cached = _ACTIVITY_BASE_CACHE.get(days)
+    if cached and not force_refresh and (now_ts - cached["ts"]) < 90:
+        return cached["rows"]
+
+    now_naive = datetime.now(KST).replace(tzinfo=None)
+    cutoff_dt = now_naive - timedelta(days=days)
+
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT
+                    author_code,
+                    COALESCE((ARRAY_AGG(nickname ORDER BY created_at DESC))[1], 'ㅇㅇ') AS main_nickname,
+                    COUNT(*) AS post_count,
+                    MAX(created_at) AS last_active,
+                    MIN(created_at) AS first_active
+                FROM dc_posts
+                WHERE gallery_id = 'rescene1'
+                  AND is_deleted = FALSE
+                  AND author_code IS NOT NULL
+                  AND author_code != ''
+                  AND created_at >= %s
+                GROUP BY author_code
+            """, (cutoff_dt,))
+            raw_rows = cur.fetchall()
+
+    parsed = []
+    for acode, nick, cnt, last_dt, first_dt in raw_rows:
+        is_ip = bool(re.match(r"^\d+\.\d+", acode))
+        parsed.append({
+            "author_code": acode,
+            "acode_l": acode.lower(),
+            "nickname": nick or "ㅇㅇ",
+            "nick_l": (nick or "ㅇㅇ").lower(),
+            "is_ip": is_ip,
+            "post_count": cnt,
+            "last_dt": last_dt,
+            "first_dt": first_dt,
+        })
+
+    _ACTIVITY_BASE_CACHE[days] = {"ts": now_ts, "rows": parsed}
+    return parsed
+
+
 @app.get("/api/admin/author-activity")
 def admin_author_activity(
     request: Request,
@@ -1187,115 +1237,70 @@ def admin_author_activity(
     days: int = Query(90, ge=7, le=180),
     page: int = Query(1, ge=1),
     page_size: int = Query(60, ge=12, le=120),
+    refresh: int = Query(0),
 ):
-    """관리자 전용: 90일 식별코드별 활동 맵 (3일 주황 / 7일 빨강 / 30일 회색 미작성 포인트)"""
+    """관리자 전용: 90일 식별코드별 활동 맵 (90초 캐시 기반 즉시 검색/필터 + 쉼표 OR 검색 지원)"""
     if not verify_admin(request):
         raise HTTPException(status_code=401, detail="관리자 인증이 필요합니다.")
 
+    t0 = time.perf_counter()
+    base_rows = _get_activity_base_rows(days, force_refresh=bool(refresh))
     now_naive = datetime.now(KST).replace(tzinfo=None)
-    cutoff_dt = now_naive - timedelta(days=days)
     keyword = (q or "").strip()
-    offset = (page - 1) * page_size
+    terms, op = parse_search_terms(keyword) if keyword else ([], "AND")
+    terms_l = [t.lower() for t in terms if t]
 
-    where_clauses = [
-        "gallery_id = 'rescene1'",
-        "is_deleted = FALSE",
-        "author_code IS NOT NULL",
-        "author_code != ''",
-        "created_at >= %s",
-    ]
-    params = [cutoff_dt]
+    filtered_base = []
+    s_active = s_warn3 = s_danger7 = s_dormant30 = 0
 
-    if kind == "fixed":
-        where_clauses.append("author_code !~ '^\\d+\\.\\d+'")
-    elif kind == "ip":
-        where_clauses.append("author_code ~ '^\\d+\\.\\d+'")
+    for r in base_rows:
+        if r["post_count"] < min_posts:
+            continue
+        if kind == "fixed" and r["is_ip"]:
+            continue
+        if kind == "ip" and not r["is_ip"]:
+            continue
+        if terms_l:
+            if op == "OR":
+                if not any(t in r["acode_l"] or t in r["nick_l"] for t in terms_l):
+                    continue
+            else:
+                if not all(t in r["acode_l"] or t in r["nick_l"] for t in terms_l):
+                    continue
 
-    where_sql = "WHERE " + " AND ".join(where_clauses)
-
-    having_clauses = ["COUNT(*) >= %s"]
-    having_params = [min_posts]
-
-    if keyword:
-        having_clauses.append("(author_code ILIKE %s OR (ARRAY_AGG(nickname ORDER BY created_at DESC))[1] ILIKE %s)")
-        pat = f"%{keyword}%"
-        having_params.extend([pat, pat])
-
-    having_sql = "HAVING " + " AND ".join(having_clauses)
-
-    status_filter_sql = ""
-    if status == "active":
-        status_filter_sql = "WHERE inactive_days < 3"
-    elif status == "warn3":
-        status_filter_sql = "WHERE inactive_days >= 3 AND inactive_days < 7"
-    elif status == "danger7":
-        status_filter_sql = "WHERE inactive_days >= 7 AND inactive_days < 30"
-    elif status == "dormant30":
-        status_filter_sql = "WHERE inactive_days >= 30"
-
-    order_sql = "ORDER BY post_count DESC, last_active DESC"
-    if sort == "recent_desc":
-        order_sql = "ORDER BY last_active DESC, post_count DESC"
-    elif sort == "inactive_desc":
-        order_sql = "ORDER BY last_active ASC, post_count DESC"
-
-    cte_sql = f"""
-        WITH base AS (
-            SELECT
-                author_code,
-                COALESCE((ARRAY_AGG(nickname ORDER BY created_at DESC))[1], 'ㅇㅇ') AS main_nickname,
-                COUNT(*) AS post_count,
-                MAX(created_at) AS last_active,
-                MIN(created_at) AS first_active,
-                EXTRACT(EPOCH FROM (%s::timestamp - MAX(created_at))) / 86400.0 AS inactive_days
-            FROM dc_posts
-            {where_sql}
-            GROUP BY author_code
-            {having_sql}
-        )
-    """
-    cte_params = [now_naive] + params + having_params
-
-    with get_db() as conn:
-        with conn.cursor() as cur:
-            cur.execute(cte_sql + """
-                SELECT
-                    COUNT(*),
-                    COUNT(*) FILTER (WHERE inactive_days < 3),
-                    COUNT(*) FILTER (WHERE inactive_days >= 3 AND inactive_days < 7),
-                    COUNT(*) FILTER (WHERE inactive_days >= 7 AND inactive_days < 30),
-                    COUNT(*) FILTER (WHERE inactive_days >= 30)
-                FROM base
-            """, cte_params)
-            s_total, s_active, s_warn3, s_danger7, s_dormant30 = cur.fetchone()
-
-            cur.execute(cte_sql + f"""
-                SELECT COUNT(*) FROM base {status_filter_sql}
-            """, cte_params)
-            filtered_total = cur.fetchone()[0]
-
-            cur.execute(cte_sql + f"""
-                SELECT author_code, main_nickname, post_count, last_active, first_active, inactive_days
-                FROM base
-                {status_filter_sql}
-                {order_sql}
-                LIMIT %s OFFSET %s
-            """, cte_params + [page_size, offset])
-            rows = cur.fetchall()
-
-    items = []
-    for acode, nick, cnt, last_dt, first_dt, inact_days in rows:
-        d_val = max(0.0, float(inact_days or 0.0))
-        d_int = int(d_val)
+        d_val = max(0.0, (now_naive - r["last_dt"]).total_seconds() / 86400.0) if r["last_dt"] else 999.0
         if d_val < 3:
             st = "active"
+            s_active += 1
         elif d_val < 7:
             st = "warn3"
+            s_warn3 += 1
         elif d_val < 30:
             st = "danger7"
+            s_danger7 += 1
         else:
             st = "dormant30"
+            s_dormant30 += 1
 
+        if status != "all" and st != status:
+            continue
+
+        filtered_base.append((r, d_val, st))
+
+    if sort == "recent_desc":
+        filtered_base.sort(key=lambda x: (x[0]["last_dt"] or datetime.min, x[0]["post_count"]), reverse=True)
+    elif sort == "inactive_desc":
+        filtered_base.sort(key=lambda x: (x[0]["last_dt"] or datetime.max, -x[0]["post_count"]))
+    else:
+        filtered_base.sort(key=lambda x: (x[0]["post_count"], x[0]["last_dt"] or datetime.min), reverse=True)
+
+    filtered_total = len(filtered_base)
+    offset = (page - 1) * page_size
+    page_slice = filtered_base[offset:offset + page_size]
+
+    items = []
+    for r, d_val, st in page_slice:
+        d_int = int(d_val)
         if d_int == 0:
             hrs = int(d_val * 24)
             inact_label = f"{hrs}시간 전" if hrs > 0 else "방금 전"
@@ -1303,12 +1308,12 @@ def admin_author_activity(
             inact_label = f"{d_int}일 미작성"
 
         items.append({
-            "author_code": acode,
-            "nickname": nick or "ㅇㅇ",
-            "is_ip": bool(re.match(r"^\d+\.\d+", acode)),
-            "post_count": cnt,
-            "last_active": last_dt.strftime("%Y-%m-%d %H:%M") if last_dt else "",
-            "first_active": first_dt.strftime("%m/%d") if first_dt else "",
+            "author_code": r["author_code"],
+            "nickname": r["nickname"],
+            "is_ip": r["is_ip"],
+            "post_count": r["post_count"],
+            "last_active": r["last_dt"].strftime("%Y-%m-%d %H:%M") if r["last_dt"] else "",
+            "first_active": r["first_dt"].strftime("%m/%d") if r["first_dt"] else "",
             "inactive_days": round(d_val, 1),
             "inactive_label": inact_label,
             "status": st,
@@ -1316,8 +1321,9 @@ def admin_author_activity(
 
     return {
         "days": days,
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
         "summary": {
-            "total": s_total,
+            "total": s_active + s_warn3 + s_danger7 + s_dormant30,
             "active": s_active,
             "warn3": s_warn3,
             "danger7": s_danger7,

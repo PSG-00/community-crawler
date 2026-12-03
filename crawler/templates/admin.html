@@ -554,11 +554,11 @@
                 <div class="col-span-full text-center py-10 text-slate-400 text-sm">활동 맵을 불러오는 중...</div>
             </div>
 
-            <div id="activityMoreWrap" class="hidden text-center pt-2">
-                <button type="button" onclick="loadActivityMap(activityPage + 1, true)"
-                        class="bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-bold text-xs sm:text-sm px-5 py-2.5 rounded-xl shadow-2xs transition cursor-pointer">
-                    더 보기 ▼
-                </button>
+            <div id="activityScrollSentinel" class="py-3 text-center">
+                <div id="activityScrollLoader" class="hidden text-xs text-slate-400">
+                    <i class="fa-solid fa-spinner fa-spin mr-1 text-indigo-500"></i>추가 활동 내역을 불러오는 중...
+                </div>
+                <div id="activityScrollEnd" class="hidden text-[11px] text-slate-400">모든 인원을 불러왔습니다.</div>
             </div>
         </div>
 
@@ -1493,9 +1493,11 @@
             }).join('');
         }
 
-        // ================= 90일 식별코드 활동 맵 =================
+        // ================= 90일 식별코드 활동 맵 (무한 스크롤) =================
         let activityStatus = 'all';
         let activityPage = 1;
+        let activityHasNext = false;
+        let activityLoading = false;
 
         function setActivityStatus(st) {
             activityStatus = st;
@@ -1518,10 +1520,19 @@
 
         async function loadActivityMap(page = 1, append = false) {
             const grid = document.getElementById('activityMapGrid');
-            const moreWrap = document.getElementById('activityMoreWrap');
+            const loader = document.getElementById('activityScrollLoader');
+            const endEl = document.getElementById('activityScrollEnd');
             if (!grid) return;
+            if (activityLoading) return;
+            if (append && !activityHasNext) return;
 
-            if (!append) {
+            activityLoading = true;
+            if (endEl) endEl.classList.add('hidden');
+            if (append) {
+                if (loader) loader.classList.remove('hidden');
+            } else {
+                activityHasNext = false;
+                if (loader) loader.classList.add('hidden');
                 grid.innerHTML = `<div class="col-span-full text-center py-10 text-slate-400 text-sm"><i class="fa-solid fa-spinner fa-spin mr-1.5 text-indigo-500"></i>90일 식별코드 활동 맵을 분석하는 중...</div>`;
             }
 
@@ -1555,7 +1566,7 @@
                 const items = data.items || [];
                 if (!append && items.length === 0) {
                     grid.innerHTML = `<div class="col-span-full bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500 text-sm">조건에 해당하는 식별코드가 없습니다.</div>`;
-                    if (moreWrap) moreWrap.classList.add('hidden');
+                    activityHasNext = false;
                     return;
                 }
 
@@ -1593,14 +1604,30 @@
                 if (append) grid.insertAdjacentHTML('beforeend', html);
                 else grid.innerHTML = html;
 
-                if (moreWrap) {
-                    if (data.has_next) moreWrap.classList.remove('hidden');
-                    else moreWrap.classList.add('hidden');
+                activityHasNext = Boolean(data.has_next);
+                if (!activityHasNext && endEl && (items.length > 0 || append)) {
+                    endEl.classList.remove('hidden');
                 }
             } catch (err) {
                 console.error(err);
                 if (!append) grid.innerHTML = `<div class="col-span-full text-center py-8 text-rose-500 text-sm">활동 맵을 불러오지 못했습니다.</div>`;
+            } finally {
+                activityLoading = false;
+                if (loader) loader.classList.add('hidden');
             }
+        }
+
+        const activitySentinel = document.getElementById('activityScrollSentinel');
+        if (activitySentinel) {
+            const actObserver = new IntersectionObserver((entries) => {
+                if (entries[0].isIntersecting && activityHasNext && !activityLoading) {
+                    const sec = document.getElementById('sectionActivity');
+                    if (sec && !sec.classList.contains('hidden')) {
+                        loadActivityMap(activityPage + 1, true);
+                    }
+                }
+            }, { rootMargin: '250px' });
+            actObserver.observe(activitySentinel);
         }
         </script>
 

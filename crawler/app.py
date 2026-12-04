@@ -1822,6 +1822,89 @@ def admin_profile_backfill_status(request: Request):
     return PROFILE_BACKFILL_STATE
 
 
+@app.post("/api/admin/sessions/merge-duplicates")
+def admin_merge_duplicate_sessions(request: Request):
+    """관리자 전용: 중첩되거나 연속된 동일 닉네임 세션을 재스캔 없이 병합 정리"""
+    if not verify_admin(request):
+        raise HTTPException(status_code=401, detail="관리자 인증이 필요합니다.")
+
+    merged_deleted = 0
+    affected_authors = 0
+
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT author_code
+                FROM author_nickname_sessions
+                GROUP BY author_code, nickname
+                HAVING COUNT(*) > 1
+            """)
+            cand_codes = list({r[0] for r in cur.fetchall()})
+
+            if cand_codes:
+                cur.execute("""
+                    SELECT session_id, author_code, nickname, first_seen_at, last_seen_at, post_count
+                    FROM author_nickname_sessions
+                    WHERE author_code = ANY(%s)
+                    ORDER BY author_code, first_seen_at ASC, last_seen_at ASC, session_id ASC
+                """, (cand_codes,))
+                by_code = {}
+                for sid, ac, nk, f_dt, l_dt, cnt in cur.fetchall():
+                    by_code.setdefault(ac, []).append({
+                        "sid": sid, "nick": nk, "first": f_dt, "last": l_dt, "cnt": cnt
+                    })
+
+                delete_ids = []
+                update_rows = []
+
+                for ac, slist in by_code.items():
+                    # 1. 다른 큰 동일 닉네임 구간 안에 완전히 포함된(백필 타이밍 충돌로 생긴) 1~2건 조각 흡수
+                    absorbed = set()
+                    for i, outer in enumerate(slist):
+                        if outer["sid"] in absorbed:
+                            continue
+                        for j, inner in enumerate(slist):
+                            if i == j or inner["sid"] in absorbed:
+                                continue
+                            if outer["nick"] == inner["nick"] and outer["first"] <= inner["first"] and inner["last"] <= outer["last"]:
+                                outer["cnt"] += inner["cnt"]
+                                absorbed.add(inner["sid"])
+                                delete_ids.append(inner["sid"])
+
+                    rem = [s for s in slist if s["sid"] not in absorbed]
+                    # 2. 시간순 인접한 동일 닉네임 세션 병합
+                    merged = []
+                    for s in rem:
+                        if merged and merged[-1]["nick"] == s["nick"]:
+                            merged[-1]["first"] = min(merged[-1]["first"], s["first"])
+                            merged[-1]["last"] = max(merged[-1]["last"], s["last"])
+                            merged[-1]["cnt"] += s["cnt"]
+                            delete_ids.append(s["sid"])
+                        else:
+                            merged.append(s)
+
+                    if len(merged) < len(slist):
+                        affected_authors += 1
+                        for m in merged:
+                            update_rows.append((m["first"], m["last"], m["cnt"], m["sid"]))
+
+                for f_dt, l_dt, cnt, sid in update_rows:
+                    cur.execute(
+                        "UPDATE author_nickname_sessions SET first_seen_at = %s, last_seen_at = %s, post_count = %s WHERE session_id = %s",
+                        (f_dt, l_dt, cnt, sid)
+                    )
+                if delete_ids:
+                    cur.execute("DELETE FROM author_nickname_sessions WHERE session_id = ANY(%s)", (delete_ids,))
+                    merged_deleted = len(delete_ids)
+        conn.commit()
+
+    return {
+        "success": True,
+        "affected_authors": affected_authors,
+        "merged_deleted_sessions": merged_deleted,
+    }
+
+
 @app.get("/api/admin/author-code-words")
 def admin_author_code_words(request: Request):
     """관리자 전용: 저장된 식별코드 중 '영문 단어 + 숫자 4자리' 형식에서 영문 단어 부분만 집계(삭제글 포함)"""

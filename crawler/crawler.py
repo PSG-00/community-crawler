@@ -157,41 +157,80 @@ def save_metadata_batch(records):
                 if post_events:
                     acodes = list({ev[0] for ev in post_events})
                     cur.execute("""
-                        SELECT DISTINCT ON (author_code) session_id, author_code, nickname, first_seen_at, last_seen_at
+                        SELECT session_id, author_code, nickname, first_seen_at, last_seen_at
                         FROM author_nickname_sessions
                         WHERE author_code = ANY(%s)
-                        ORDER BY author_code, last_seen_at DESC, session_id DESC
+                        ORDER BY author_code, first_seen_at ASC, session_id ASC
                     """, (acodes,))
-                    latest_sess = {r[1]: {"sid": r[0], "nick": r[2], "first": r[3], "last": r[4]} for r in cur.fetchall()}
+                    sess_by_code = {}
+                    for sid, ac_r, nk_r, f_dt, l_dt in cur.fetchall():
+                        sess_by_code.setdefault(ac_r, []).append({
+                            "sid": sid, "nick": nk_r, "first": f_dt, "last": l_dt, "idx": None
+                        })
 
                     post_events.sort(key=lambda x: (x[2], x[3]))
                     updates = {}
                     inserts = []
-                    for ac, nk, dt, _ in post_events:
-                        ls = latest_sess.get(ac)
-                        if ls and ls["nick"] == nk:
-                            if dt > ls["last"]:
-                                ls["last"] = dt
-                            if ls["sid"] is not None:
-                                prev_u = updates.get(ls["sid"])
-                                if prev_u:
-                                    prev_u[0] = max(prev_u[0], ls["last"])
-                                    prev_u[1] += 1
-                                else:
-                                    updates[ls["sid"]] = [ls["last"], 1]
+
+                    def bump_sess(s, dt):
+                        if dt < s["first"]:
+                            s["first"] = dt
+                        if dt > s["last"]:
+                            s["last"] = dt
+                        if s["sid"] is not None:
+                            u = updates.get(s["sid"])
+                            if u:
+                                u[0] = min(u[0], s["first"])
+                                u[1] = max(u[1], s["last"])
+                                u[2] += 1
                             else:
-                                ins = inserts[ls["idx"]]
-                                ins[3] = max(ins[3], dt)
-                                ins[4] += 1
+                                updates[s["sid"]] = [s["first"], s["last"], 1]
                         else:
+                            ins = inserts[s["idx"]]
+                            ins[2] = min(ins[2], dt)
+                            ins[3] = max(ins[3], dt)
+                            ins[4] += 1
+
+                    for ac, nk, dt, _ in post_events:
+                        slist = sess_by_code.setdefault(ac, [])
+                        if not slist:
                             idx = len(inserts)
                             inserts.append([ac, nk, dt, dt, 1])
-                            latest_sess[ac] = {"sid": None, "nick": nk, "first": dt, "last": dt, "idx": idx}
+                            slist.append({"sid": None, "nick": nk, "first": dt, "last": dt, "idx": idx})
+                            continue
 
-                    for sid, (last_dt, cnt_inc) in updates.items():
+                        latest = slist[-1]
+                        if dt >= latest["last"]:
+                            if latest["nick"] == nk:
+                                bump_sess(latest, dt)
+                            else:
+                                idx = len(inserts)
+                                inserts.append([ac, nk, dt, dt, 1])
+                                slist.append({"sid": None, "nick": nk, "first": dt, "last": dt, "idx": idx})
+                        else:
+                            # 과거(백필/누락보충) 글은 이미 존재하는 동일 닉네임 구간에 병합
+                            matched = None
+                            for s in slist:
+                                if s["nick"] == nk and s["first"] <= dt <= s["last"]:
+                                    matched = s
+                                    break
+                            if not matched:
+                                for s in slist:
+                                    if s["nick"] == nk:
+                                        matched = s
+                                        break
+                            if matched:
+                                bump_sess(matched, dt)
+                            else:
+                                idx = len(inserts)
+                                inserts.append([ac, nk, dt, dt, 1])
+                                slist.append({"sid": None, "nick": nk, "first": dt, "last": dt, "idx": idx})
+                                slist.sort(key=lambda x: x["first"])
+
+                    for sid, (f_dt, l_dt, cnt_inc) in updates.items():
                         cur.execute(
-                            "UPDATE author_nickname_sessions SET last_seen_at = GREATEST(last_seen_at, %s), post_count = post_count + %s WHERE session_id = %s",
-                            (last_dt, cnt_inc, sid)
+                            "UPDATE author_nickname_sessions SET first_seen_at = LEAST(first_seen_at, %s), last_seen_at = GREATEST(last_seen_at, %s), post_count = post_count + %s WHERE session_id = %s",
+                            (f_dt, l_dt, cnt_inc, sid)
                         )
                     if inserts:
                         execute_values(

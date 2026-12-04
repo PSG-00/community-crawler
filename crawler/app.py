@@ -650,7 +650,7 @@ MEMBER_SI_SLOTS = [
 
 @app.get("/api/member-si")
 def api_member_si(days: int = Query(7, ge=1, le=14)):
-    """최근 N일간 멤버시·데뷔시 오전/오후 정시 글 개수('~시'로 끝나는 제목 기준) 및 참여 인원 집계"""
+    """최근 N일간 멤버시·데뷔시 오전/오후 정시 글 개수(2글자+시 단어 포함 기준) 및 참여 인원 집계"""
     now_kst = datetime.now(KST).replace(tzinfo=None)
     today_date = now_kst.date()
     start_date = today_date - timedelta(days=days - 1)
@@ -664,18 +664,34 @@ def api_member_si(days: int = Query(7, ge=1, le=14)):
                     EXTRACT(HOUR FROM created_at)::int AS hh,
                     EXTRACT(MINUTE FROM created_at)::int AS mm,
                     COUNT(*) AS raw_count,
-                    COUNT(*) FILTER (WHERE btrim(title) ~ '시$') AS si_count,
-                    COUNT(DISTINCT COALESCE(NULLIF(author_code, ''), nickname)) FILTER (WHERE btrim(title) ~ '시$') AS unique_authors
-                FROM dc_posts
-                WHERE is_deleted = FALSE
-                  AND created_at >= %s
-                  AND (
-                      (EXTRACT(HOUR FROM created_at) IN (3, 15) AND EXTRACT(MINUTE FROM created_at) = 26) OR
-                      (EXTRACT(HOUR FROM created_at) IN (5, 17) AND EXTRACT(MINUTE FROM created_at) = 25) OR
-                      (EXTRACT(HOUR FROM created_at) IN (8, 20) AND EXTRACT(MINUTE FROM created_at) = 19) OR
-                      (EXTRACT(HOUR FROM created_at) IN (10, 22) AND EXTRACT(MINUTE FROM created_at) = 11) OR
-                      (EXTRACT(HOUR FROM created_at) IN (11, 23) AND EXTRACT(MINUTE FROM created_at) IN (27, 29))
-                  )
+                    COUNT(*) FILTER (WHERE is_si) AS si_count,
+                    COUNT(DISTINCT COALESCE(NULLIF(author_code, ''), nickname)) FILTER (WHERE is_si) AS unique_authors
+                FROM (
+                    SELECT
+                        created_at,
+                        author_code,
+                        nickname,
+                        EXISTS (
+                            SELECT 1
+                            FROM regexp_matches(title, '([가-힣A-Za-z]{2,}시)(?:[^가-힣A-Za-z0-9]|$)', 'g') AS m(w)
+                            WHERE m.w[1] NOT IN (
+                                '다섯시', '여섯시', '일곱시', '여덟시', '아홉시', '열한시', '열두시',
+                                '필요시', '부재시', '우천시', '유사시', '비상시', '유고시',
+                                '출근시', '퇴근시', '입장시', '결제시', '접속시', '확인시', '작성시', '수정시', '삭제시',
+                                '그당시', '이당시', '저당시', '평상시'
+                            )
+                        ) AS is_si
+                    FROM dc_posts
+                    WHERE is_deleted = FALSE
+                      AND created_at >= %s
+                      AND (
+                          (EXTRACT(HOUR FROM created_at) IN (3, 15) AND EXTRACT(MINUTE FROM created_at) = 26) OR
+                          (EXTRACT(HOUR FROM created_at) IN (5, 17) AND EXTRACT(MINUTE FROM created_at) = 25) OR
+                          (EXTRACT(HOUR FROM created_at) IN (8, 20) AND EXTRACT(MINUTE FROM created_at) = 19) OR
+                          (EXTRACT(HOUR FROM created_at) IN (10, 22) AND EXTRACT(MINUTE FROM created_at) = 11) OR
+                          (EXTRACT(HOUR FROM created_at) IN (11, 23) AND EXTRACT(MINUTE FROM created_at) IN (27, 29))
+                      )
+                ) sub
                 GROUP BY 1, 2, 3
             """, (start_dt,))
             rows = cur.fetchall()

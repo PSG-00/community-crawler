@@ -864,6 +864,7 @@
 
             const nextPage = currentPage + 1;
 
+            let loadFailed = false;
             try {
                 let data = prefetchedData;
                 prefetchedData = null;
@@ -895,15 +896,24 @@
                     prefetchNextPage();
                 }
             } catch (err) {
+                loadFailed = true;
                 console.error("다음 페이지 로드 실패:", err);
             } finally {
                 isLoading = false;
                 if (loader) loader.classList.add('hidden');
+                if (!loadFailed && hasNext && isSentinelNearViewport()) {
+                    requestAnimationFrame(() => loadNextPage());
+                }
             }
         }
 
-        // 스크롤 감지기 (여유 거리 800px + 초기 1페이지 선로딩)
         const sentinel = document.getElementById('scrollSentinel');
+        function isSentinelNearViewport() {
+            if (!sentinel) return false;
+            return sentinel.getBoundingClientRect().top <= window.innerHeight + 800;
+        }
+
+        // 스크롤 감지기 (여유 거리 800px + 빠른 스크롤 대비 scroll 폴백 + 초기 1페이지 선로딩)
         if (sentinel && hasNext) {
             const observer = new IntersectionObserver((entries) => {
                 if (entries[0].isIntersecting) {
@@ -912,6 +922,11 @@
             }, { rootMargin: '800px' });
 
             observer.observe(sentinel);
+            window.addEventListener('scroll', () => {
+                if (hasNext && !isLoading && isSentinelNearViewport()) {
+                    loadNextPage();
+                }
+            }, { passive: true });
             setTimeout(prefetchNextPage, 250);
         }
 

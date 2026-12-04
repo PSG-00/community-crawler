@@ -276,7 +276,7 @@
                 <div id="card-{{ item.post_id }}" class="bg-white rounded-2xl border border-slate-200 p-3.5 hover:border-indigo-400 transition shadow-2xs">
                     <!-- 카드 상단: 제목 & 원본글 버튼 -->
                     <div class="flex items-start justify-between gap-2.5 mb-1.5">
-                        <button type="button" onclick="togglePostContent('{{ item.post_id }}')" class="text-left text-[15px] sm:text-base font-bold text-indigo-950 hover:text-indigo-600 transition leading-snug flex-1 break-keep break-words">
+                        <button type="button" onclick="togglePostContent('{{ item.post_id }}', this)" class="text-left text-[15px] sm:text-base font-bold text-indigo-950 hover:text-indigo-600 transition leading-snug flex-1 break-keep break-words">
                             {{ item.title | safe }}
                         </button>
                         <a href="{{ item.url }}" target="_blank" class="shrink-0 bg-slate-100 hover:bg-indigo-600 hover:text-white text-slate-600 text-[11px] font-medium px-2 py-1 rounded-md border border-slate-200 transition flex items-center gap-1" title="디시인사이드 원본 글로 이동">
@@ -293,7 +293,7 @@
                                 <span>디시인사이드 원본 글 보기</span>
                                 <i class="fa-solid fa-arrow-up-right-from-square text-[9px]"></i>
                             </a>
-                            <button type="button" onclick="togglePostContent('{{ item.post_id }}')" class="text-slate-400 hover:text-slate-600">
+                            <button type="button" onclick="togglePostContent('{{ item.post_id }}', this)" class="text-slate-400 hover:text-slate-600">
                                 접기 ▲
                             </button>
                         </div>
@@ -310,7 +310,7 @@
                             {% endif %}
                         </div>
                         <div class="flex items-center shrink-0 gap-2 sm:gap-3 text-[11px] sm:text-xs whitespace-nowrap">
-                            <button type="button" onclick="togglePostContent('{{ item.post_id }}')" id="toggleBtn-{{ item.post_id }}" class="text-indigo-600 font-semibold hover:underline">
+                            <button type="button" onclick="togglePostContent('{{ item.post_id }}', this)" id="toggleBtn-{{ item.post_id }}" class="text-indigo-600 font-semibold hover:underline">
                                 본문 보기 ▼
                             </button>
                             <span class="text-slate-400"><i class="fa-regular fa-clock mr-1 text-[10px]"></i>{{ item.created_at }}</span>
@@ -692,11 +692,11 @@
         }
 
         // 본문 전체 펼치기 / 접기 토글 (온디맨드 디시인사이드 삭제 여부 확인)
-        async function togglePostContent(postId) {
-            const fullBox = document.getElementById(`full-${postId}`);
-            const bodyBox = document.getElementById(`full-body-${postId}`);
-            const toggleBtn = document.getElementById(`toggleBtn-${postId}`);
-            const cardEl = document.getElementById(`card-${postId}`);
+        async function togglePostContent(postId, triggerEl = null) {
+            const cardEl = (triggerEl && triggerEl.closest(`[id="card-${postId}"]`)) || document.getElementById(`card-${postId}`);
+            const fullBox = cardEl ? cardEl.querySelector(`[id="full-${postId}"]`) : document.getElementById(`full-${postId}`);
+            const bodyBox = cardEl ? cardEl.querySelector(`[id="full-body-${postId}"]`) : document.getElementById(`full-body-${postId}`);
+            const toggleBtn = cardEl ? cardEl.querySelector(`[id="toggleBtn-${postId}"]`) : document.getElementById(`toggleBtn-${postId}`);
 
             if (!fullBox || !bodyBox) return;
 
@@ -793,7 +793,7 @@
             return `
             <div id="card-${item.post_id}" class="bg-white rounded-2xl border border-slate-200 p-3.5 hover:border-indigo-400 transition shadow-2xs">
                 <div class="flex items-start justify-between gap-2.5 mb-1.5">
-                    <button type="button" onclick="togglePostContent('${item.post_id}')" class="text-left text-[15px] sm:text-base font-bold text-indigo-950 hover:text-indigo-600 transition leading-snug flex-1 break-keep break-words">
+                    <button type="button" onclick="togglePostContent('${item.post_id}', this)" class="text-left text-[15px] sm:text-base font-bold text-indigo-950 hover:text-indigo-600 transition leading-snug flex-1 break-keep break-words">
                         ${item.title}
                     </button>
                     <a href="${item.url}" target="_blank" class="shrink-0 bg-slate-100 hover:bg-indigo-600 hover:text-white text-slate-600 text-[11px] font-medium px-2 py-1 rounded-md border border-slate-200 transition flex items-center gap-1" title="디시인사이드 원본 글로 이동">
@@ -809,7 +809,7 @@
                             <span>디시인사이드 원본 글 보기</span>
                             <i class="fa-solid fa-arrow-up-right-from-square text-[9px]"></i>
                         </a>
-                        <button type="button" onclick="togglePostContent('${item.post_id}')" class="text-slate-400 hover:text-slate-600">접기 ▲</button>
+                        <button type="button" onclick="togglePostContent('${item.post_id}', this)" class="text-slate-400 hover:text-slate-600">접기 ▲</button>
                     </div>
                 </div>
 
@@ -819,7 +819,7 @@
                         ${item.author_code ? `<a href="/?q=${encodeURIComponent(item.author_code)}&target=code" class="shrink-0 bg-slate-100 hover:bg-slate-200 text-slate-600 px-1 py-0.5 rounded font-mono text-[10px] sm:text-xs transition">(${item.author_code})</a>` : ''}
                     </div>
                     <div class="flex items-center shrink-0 gap-2 sm:gap-3 text-[11px] sm:text-xs whitespace-nowrap">
-                        <button type="button" onclick="togglePostContent('${item.post_id}')" id="toggleBtn-${item.post_id}" class="text-indigo-600 font-semibold hover:underline">
+                        <button type="button" onclick="togglePostContent('${item.post_id}', this)" id="toggleBtn-${item.post_id}" class="text-indigo-600 font-semibold hover:underline">
                             본문 보기 ▼
                         </button>
                         <span class="text-slate-400"><i class="fa-regular fa-clock mr-1 text-[10px]"></i>${item.created_at}</span>
@@ -876,8 +876,9 @@
 
                 if (data && data.results && data.results.length > 0) {
                     const container = document.getElementById('resultsContainer');
-                    const htmlFragment = data.results.map(renderCard).join('');
-                    container.insertAdjacentHTML('beforeend', htmlFragment);
+                    const freshItems = data.results.filter(it => !document.getElementById(`card-${it.post_id}`));
+                    const htmlFragment = freshItems.map(renderCard).join('');
+                    if (htmlFragment) container.insertAdjacentHTML('beforeend', htmlFragment);
 
                     currentPage = nextPage;
                     hasNext = Boolean(data.has_next);

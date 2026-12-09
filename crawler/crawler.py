@@ -348,7 +348,7 @@ def content_fill_worker():
 
 # ================= 3. 실시간 모니터링 루프 (최신 글 즉시 수집) =================
 def realtime_worker():
-    log("실시간", "👀 실시간 15초 모니터링 가동 (갭 감지 동적 페이징 탑재)")
+    log("실시간", "👀 실시간 5초 모니터링 가동 (갭 감지 동적 페이징 탑재)")
     last_cleanup = None
     consecutive_empty = 0
 
@@ -415,12 +415,13 @@ def realtime_worker():
 
             new_posts = [p for p in recent_posts if p[0] not in existing]
             if new_posts:
-                # 신규 글은 본문까지 바로 긁어서 저장
-                records_to_insert = []
-                for p in new_posts:
-                    body = fetch_post_content(p[1], p[0])
-                    records_to_insert.append((p[0], p[1], p[2], body, p[4], p[5], p[6]))
-                    time.sleep(0.05)
+                # 신규 글은 병렬로 본문까지 즉시 긁어서 저장 (삭제 전 포착률 극대화)
+                with ThreadPoolExecutor(max_workers=5) as ex:
+                    bodies = list(ex.map(lambda p: fetch_post_content(p[1], p[0]), new_posts))
+                records_to_insert = [
+                    (p[0], p[1], p[2], body, p[4], p[5], p[6])
+                    for p, body in zip(new_posts, bodies)
+                ]
 
                 saved = save_metadata_batch(records_to_insert)
                 if saved > 0:
@@ -442,7 +443,7 @@ def realtime_worker():
             log("실시간", f"에러: {e}")
             time.sleep(5)
 
-        time.sleep(15)
+        time.sleep(5)
 
 # ================= 4. 크롤러 가동 이후 전수 재검증 (딥 오딧) =================
 DEEP_AUDIT_STATE = {

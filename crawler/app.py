@@ -1234,6 +1234,14 @@ def _get_activity_base_rows(days: int = 0, force_refresh: bool = False):
 
     with get_db() as conn:
         with conn.cursor() as cur:
+            cur.execute("""
+                SELECT author_code, ARRAY_AGG(DISTINCT nickname)
+                FROM author_nickname_sessions
+                WHERE nickname IS NOT NULL AND nickname != ''
+                GROUP BY author_code
+            """)
+            nick_history_map = {row[0]: (row[1] or []) for row in cur.fetchall()}
+
             if days == 0:
                 cur.execute("""
                     SELECT
@@ -1269,11 +1277,16 @@ def _get_activity_base_rows(days: int = 0, force_refresh: bool = False):
     parsed = []
     for acode, nick, cnt, last_dt, first_dt in raw_rows:
         is_ip = bool(re.match(r"^\d+\.\d+", acode))
+        main_nick = nick or "ㅇㅇ"
+        hist_nicks = [n for n in nick_history_map.get(acode, []) if n and n != main_nick]
+        all_nicks = [main_nick] + hist_nicks
         parsed.append({
             "author_code": acode,
             "acode_l": acode.lower(),
-            "nickname": nick or "ㅇㅇ",
-            "nick_l": (nick or "ㅇㅇ").lower(),
+            "nickname": main_nick,
+            "nick_l": main_nick.lower(),
+            "hist_nicks": hist_nicks,
+            "all_nicks_l": [n.lower() for n in all_nicks],
             "is_ip": is_ip,
             "post_count": cnt,
             "last_dt": last_dt,
@@ -1322,10 +1335,10 @@ def admin_author_activity(
             continue
         if terms_l:
             if op == "OR":
-                if not any(t in r["acode_l"] or t in r["nick_l"] for t in terms_l):
+                if not any(t in r["acode_l"] or any(t in n for n in r["all_nicks_l"]) for t in terms_l):
                     continue
             else:
-                if not all(t in r["acode_l"] or t in r["nick_l"] for t in terms_l):
+                if not all(t in r["acode_l"] or any(t in n for n in r["all_nicks_l"]) for t in terms_l):
                     continue
 
         d_val = max(0.0, (now_naive - r["last_dt"]).total_seconds() / 86400.0) if r["last_dt"] else 999.0
@@ -1371,9 +1384,18 @@ def admin_author_activity(
         else:
             inact_label = f"{d_int}일 미작성"
 
+        matched_prev = ""
+        if terms_l and not any(t in r["acode_l"] or t in r["nick_l"] for t in terms_l):
+            for hn in r.get("hist_nicks", []):
+                hn_l = hn.lower()
+                if any(t in hn_l for t in terms_l):
+                    matched_prev = hn
+                    break
+
         items.append({
             "author_code": r["author_code"],
             "nickname": r["nickname"],
+            "matched_prev_nick": matched_prev,
             "is_ip": r["is_ip"],
             "post_count": r["post_count"],
             "last_active": last_dt.strftime("%Y-%m-%d %H:%M") if (last_dt := r["last_dt"]) else "",
@@ -2276,13 +2298,34 @@ def admin_get_deleted_posts(
     params = []
 
     if keyword:
-        if keyword.isdigit() and target in ("all", "post_id"):
-            where_clauses.append("(post_id = %s OR title ILIKE %s OR content ILIKE %s OR nickname ILIKE %s OR author_code ILIKE %s)")
-            params.extend([int(keyword), f"%{keyword}%", f"%{keyword}%", f"%{keyword}%", f"%{keyword}%"])
-        else:
-            terms, op = parse_search_terms(keyword)
-            valid_terms = [t for t in terms if len(t) >= 1]
-            if valid_terms:
+        terms, op = parse_search_terms(keyword)
+        valid_terms = [t for t in terms if len(t) >= 1]
+        if valid_terms:
+            if target == "all":
+                sub_clauses = []
+                for term in valid_terms:
+                    pattern = f"%{term}%"
+                    term_parts = [
+                        "title ILIKE %s",
+                        "content ILIKE %s",
+                        "regexp_replace(title, '[.,/·•_~-]', '', 'g') ILIKE %s",
+                        "regexp_replace(content, '[.,/·•_~-]', '', 'g') ILIKE %s",
+                        "nickname ILIKE %s",
+                        "author_code ILIKE %s",
+                    ]
+                    params.extend([pattern, pattern, pattern, pattern, pattern, pattern])
+                    if term.isdigit():
+                        term_parts.append("post_id = %s")
+                        params.append(int(term))
+                    sub_clauses.append(f"({' OR '.join(term_parts)})")
+                if len(sub_clauses) == 1:
+                    where_clauses.append(sub_clauses[0])
+                else:
+                    where_clauses.append(f"({f' {op} '.join(sub_clauses)})")
+            elif target == "post_id" and keyword.isdigit():
+                where_clauses.append("post_id = %s")
+                params.append(int(keyword))
+            else:
                 cond, p = build_search_filter(valid_terms, op, target, dot_tolerant=True)
                 if cond:
                     where_clauses.append(cond)

@@ -925,23 +925,6 @@ def api_get_post_content(
     }
 
 
-@app.get("/api/stats")
-def stats():
-    with get_db() as conn:
-        with conn.cursor() as cur:
-            cur.execute("""
-                SELECT COUNT(*), MIN(created_at), MAX(created_at) 
-                FROM dc_posts
-                WHERE is_deleted = FALSE
-            """)
-            cnt, min_dt, max_dt = cur.fetchone()
-    return {
-        "total_posts": cnt,
-        "oldest_post": str(min_dt) if min_dt else None,
-        "latest_post": str(max_dt) if max_dt else None
-    }
-
-
 # ================= 관리자 페이지 & 학습 노트(Learning Note) API =================
 
 @app.get("/admin", response_class=HTMLResponse)

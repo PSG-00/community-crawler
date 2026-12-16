@@ -223,21 +223,25 @@
                         <span>식별코드(ID/IP) 작성 순위 TOP 30</span>
                     </h3>
                     <p class="text-xs text-slate-500 mt-0.5">
-                        게시글을 가장 많이 작성한 상위 30개 식별코드와 대표 닉네임 통계입니다.
+                        게시글을 가장 많이 작성한 상위 100개 식별코드와 대표 닉네임 통계입니다.
                     </p>
                 </div>
-                <div class="flex items-center gap-1 self-stretch sm:self-auto justify-end">
+                <div class="flex items-center flex-wrap gap-1 self-stretch sm:self-auto justify-end">
                     <button type="button" onclick="setAuthorDays(0)" id="authorDays0"
                             class="author-days-btn px-2.5 py-1 text-xs rounded-lg font-bold bg-slate-800 text-white cursor-pointer transition whitespace-nowrap">
-                        전체(90일)
+                        90일
+                    </button>
+                    <button type="button" onclick="setAuthorDays(30)" id="authorDays30"
+                            class="author-days-btn px-2.5 py-1 text-xs rounded-lg font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer transition whitespace-nowrap">
+                        30일
                     </button>
                     <button type="button" onclick="setAuthorDays(7)" id="authorDays7"
                             class="author-days-btn px-2.5 py-1 text-xs rounded-lg font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer transition whitespace-nowrap">
-                        최근 7일
+                        7일
                     </button>
                     <button type="button" onclick="setAuthorDays(1)" id="authorDays1"
                             class="author-days-btn px-2.5 py-1 text-xs rounded-lg font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer transition whitespace-nowrap">
-                        최근 24시간
+                        24시간
                     </button>
                     <button type="button" onclick="loadTopAuthors(currentAuthorDays)" title="새로고침"
                             class="p-1.5 px-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 border border-slate-200 rounded-lg text-xs transition cursor-pointer">
@@ -1689,6 +1693,24 @@
                     </div>
                 `).join('') || '<div class="text-xs text-slate-400">최근 90일 내 작성 글이 없습니다.</div>';
 
+                const dCounts = p.daily_counts || [];
+                const dMax = Math.max(1, ...dCounts.map(d => d.count));
+                const dSum30 = dCounts.reduce((acc, d) => acc + (d.count || 0), 0);
+                const dBarsHtml = dCounts.map((d, idx) => {
+                    const pct = d.count > 0 ? Math.max(8, Math.round((d.count / dMax) * 100)) : 2;
+                    const isToday = idx === dCounts.length - 1;
+                    const cls = d.count === 0
+                        ? 'bg-slate-200'
+                        : (isToday ? 'bg-emerald-500 hover:bg-emerald-600' : 'bg-indigo-500 hover:bg-indigo-600');
+                    return `
+                    <div class="group flex-1 flex flex-col items-center justify-end h-full relative" title="${d.date}: ${d.count}건">
+                        <div class="hidden group-hover:block absolute -top-7 z-20 bg-slate-900 text-white text-[10px] font-mono px-1.5 py-0.5 rounded whitespace-nowrap pointer-events-none">
+                            ${d.label} · ${d.count}건
+                        </div>
+                        <div class="w-full rounded-t-xs transition-all ${cls}" style="height: ${pct}%;"></div>
+                    </div>`;
+                }).join('');
+
                 body.innerHTML = `
                     <div class="flex items-start justify-between gap-3 pb-3 border-b border-slate-200">
                         <div class="min-w-0">
@@ -1703,22 +1725,45 @@
                         </button>
                     </div>
 
-                    <div class="grid grid-cols-2 gap-2.5 my-3">
-                        <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
-                            <div class="text-[11px] text-slate-500">최초 글 작성일 (영구 보존)</div>
-                            <div class="text-xs sm:text-sm font-bold text-slate-900 font-mono mt-0.5">${escapeHtml(p.first_post_at)}</div>
+                    <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 my-3">
+                        <div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-2.5">
+                            <div class="text-[11px] text-emerald-700 font-semibold">오늘 작성 글</div>
+                            <div class="text-sm sm:text-base font-extrabold text-emerald-800 font-mono mt-0.5">${(p.today_posts || 0).toLocaleString()}건</div>
                         </div>
                         <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
-                            <div class="text-[11px] text-slate-500">마지막(최근) 글 작성일</div>
-                            <div class="text-xs sm:text-sm font-bold text-indigo-700 font-mono mt-0.5">${escapeHtml(p.last_post_at)}</div>
+                            <div class="text-[11px] text-slate-500 font-semibold">어제 작성 글</div>
+                            <div class="text-sm sm:text-base font-extrabold text-slate-900 font-mono mt-0.5">${(p.yesterday_posts || 0).toLocaleString()}건</div>
+                        </div>
+                        <div class="col-span-2 sm:col-span-1 bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+                            <div class="text-[11px] text-slate-500">누적 글 (90일 / 전체)</div>
+                            <div class="text-xs sm:text-sm font-bold text-slate-900 font-mono mt-0.5">${p.total_posts_90d.toLocaleString()} / ${p.total_posts_seen.toLocaleString()}</div>
                         </div>
                         <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
-                            <div class="text-[11px] text-slate-500">누적 작성 글 (90일 / 전체)</div>
-                            <div class="text-xs sm:text-sm font-bold text-slate-900 font-mono mt-0.5">${p.total_posts_90d.toLocaleString()}건 / ${p.total_posts_seen.toLocaleString()}건</div>
+                            <div class="text-[11px] text-slate-500">최초 글 작성일</div>
+                            <div class="text-xs font-bold text-slate-900 font-mono mt-0.5">${escapeHtml(p.first_post_at)}</div>
                         </div>
                         <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+                            <div class="text-[11px] text-slate-500">최근 글 작성일</div>
+                            <div class="text-xs font-bold text-indigo-700 font-mono mt-0.5">${escapeHtml(p.last_post_at)}</div>
+                        </div>
+                        <div class="col-span-2 sm:col-span-1 bg-slate-50 border border-slate-200 rounded-xl p-2.5">
                             <div class="text-[11px] text-slate-500">사용한 닉네임 수</div>
                             <div class="text-xs sm:text-sm font-bold text-slate-900 font-mono mt-0.5">${(p.nicknames || []).length}개</div>
+                        </div>
+                    </div>
+
+                    <div class="space-y-1.5 mb-3">
+                        <div class="flex items-center justify-between text-xs">
+                            <span class="font-bold text-slate-700">📈 최근 30일 작성 글 추이</span>
+                            <span class="text-[11px] text-slate-500 font-mono">30일 합계 <b>${dSum30.toLocaleString()}</b>건 · 최고 <b>${dMax}</b>건</span>
+                        </div>
+                        <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 pt-6">
+                            <div class="h-20 flex items-end gap-0.5 border-b border-slate-200">${dBarsHtml}</div>
+                            <div class="flex justify-between text-[10px] font-mono text-slate-400 mt-1">
+                                <span>${dCounts[0] ? dCounts[0].label : ''}</span>
+                                <span>${dCounts[14] ? dCounts[14].label : ''}</span>
+                                <span class="text-emerald-700 font-bold">오늘</span>
+                            </div>
                         </div>
                     </div>
 

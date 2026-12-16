@@ -740,6 +740,83 @@ def api_member_si(days: int = Query(7, ge=1, le=14)):
         "daily": daily_list,
     }
 
+
+_ARCHIVE_STATS_CACHE = {}
+
+
+@app.get("/api/stats")
+def api_archive_stats(days: int = Query(30, ge=7, le=90), refresh: int = Query(0)):
+    """아카이브 일별 작성 글 수·참여 작성자 추이 및 오늘의 멤버시 요약 통계 (60초 캐시)"""
+    now_ts = time.time()
+    cached = _ARCHIVE_STATS_CACHE.get(days)
+    if cached and not refresh and (now_ts - cached["ts"]) < 60:
+        return cached["data"]
+
+    now_kst = datetime.now(KST).replace(tzinfo=None)
+    today_date = now_kst.date()
+    start_date = today_date - timedelta(days=days - 1)
+    start_dt = datetime.combine(start_date, datetime.min.time())
+    weekdays = ["월", "화", "수", "목", "금", "토", "일"]
+
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT
+                    DATE(created_at) AS d,
+                    COUNT(*) AS post_count,
+                    COUNT(DISTINCT COALESCE(NULLIF(author_code, ''), nickname)) AS unique_authors
+                FROM dc_posts
+                WHERE gallery_id = 'rescene1'
+                  AND is_deleted = FALSE
+                  AND created_at >= %s
+                GROUP BY 1
+                ORDER BY 1 ASC
+            """, (start_dt,))
+            day_rows = cur.fetchall()
+
+    day_map = {r[0]: (r[1], r[2]) for r in day_rows}
+    daily = []
+    for i in range(days - 1, -1, -1):
+        d = today_date - timedelta(days=i)
+        cnt, uniq = day_map.get(d, (0, 0))
+        daily.append({
+            "date": d.strftime("%Y-%m-%d"),
+            "short_date": d.strftime("%m/%d"),
+            "weekday": weekdays[d.weekday()],
+            "is_today": (d == today_date),
+            "post_count": cnt,
+            "unique_authors": uniq,
+        })
+
+    today_count = daily[-1]["post_count"] if daily else 0
+    yesterday_count = daily[-2]["post_count"] if len(daily) >= 2 else 0
+    total_period = sum(d["post_count"] for d in daily)
+    avg_daily = round(total_period / max(len(daily), 1))
+    max_day = max(daily, key=lambda d: d["post_count"]) if daily else {"date": "", "short_date": "", "post_count": 0}
+
+    # 오늘의 멤버시 현황 재사용
+    today_si_resp = api_member_si(days=1)
+    today_si_day = today_si_resp["daily"][0] if today_si_resp.get("daily") else {"day_si_total": 0, "slots": []}
+
+    payload = {
+        "days": days,
+        "updated_at": now_kst.strftime("%m/%d %H:%M"),
+        "summary": {
+            "today_count": today_count,
+            "yesterday_count": yesterday_count,
+            "avg_daily_count": avg_daily,
+            "total_period_count": total_period,
+            "max_day": max_day,
+        },
+        "daily": daily,
+        "today_member_si": {
+            "total": today_si_day.get("day_si_total", 0),
+            "slots": today_si_day.get("slots", []),
+        },
+    }
+    _ARCHIVE_STATS_CACHE[days] = {"ts": now_ts, "data": payload}
+    return payload
+
 @app.get("/api/search")
 def api_search(
     q: Optional[str] = Query(None),
@@ -1200,7 +1277,7 @@ def admin_top_authors(request: Request, days: int = Query(0, ge=0, le=90)):
                 WHERE {where_clause}
                 GROUP BY author_code
                 ORDER BY post_count DESC
-                LIMIT 30;
+                LIMIT 100;
             """, tuple(params))
             rows = cur.fetchall()
 
@@ -1443,12 +1520,41 @@ def admin_author_profile(request: Request, author_code: str):
             prof = cur.fetchone()
 
             # 현재 90일 내 dc_posts 통계 및 최근 글 5건 조회
+            today_start = datetime.combine(now_naive.date(), datetime.min.time())
+            yesterday_start = today_start - timedelta(days=1)
+            month_start = today_start - timedelta(days=29)
+
             cur.execute("""
-                SELECT COUNT(*), MIN(created_at), MAX(created_at)
+                SELECT
+                    COUNT(*),
+                    MIN(created_at),
+                    MAX(created_at),
+                    COUNT(*) FILTER (WHERE created_at >= %s),
+                    COUNT(*) FILTER (WHERE created_at >= %s AND created_at < %s)
                 FROM dc_posts
                 WHERE gallery_id = 'rescene1' AND author_code = %s AND is_deleted = FALSE
-            """, (acode,))
-            cnt_90d, min_90d, max_90d = cur.fetchone()
+            """, (today_start, yesterday_start, today_start, acode))
+            cnt_90d, min_90d, max_90d, today_posts, yesterday_posts = cur.fetchone()
+
+            cur.execute("""
+                SELECT DATE(created_at) AS d, COUNT(*)
+                FROM dc_posts
+                WHERE gallery_id = 'rescene1'
+                  AND author_code = %s
+                  AND is_deleted = FALSE
+                  AND created_at >= %s
+                GROUP BY 1
+                ORDER BY 1 ASC
+            """, (acode, month_start))
+            daily_map = {r[0]: r[1] for r in cur.fetchall()}
+            daily_counts = []
+            for i in range(29, -1, -1):
+                d = now_naive.date() - timedelta(days=i)
+                daily_counts.append({
+                    "date": d.strftime("%Y-%m-%d"),
+                    "label": d.strftime("%m/%d"),
+                    "count": daily_map.get(d, 0),
+                })
 
             cur.execute("""
                 SELECT post_id, title, nickname, created_at
@@ -1567,6 +1673,9 @@ def admin_author_profile(request: Request, author_code: str):
         "status": st,
         "total_posts_90d": cnt_90d or 0,
         "total_posts_seen": total_seen,
+        "today_posts": today_posts or 0,
+        "yesterday_posts": yesterday_posts or 0,
+        "daily_counts": daily_counts,
         "nicknames": nicknames,
         "recent_posts": recent_posts,
     }

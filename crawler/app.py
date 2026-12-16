@@ -650,7 +650,7 @@ MEMBER_SI_SLOTS = [
 
 @app.get("/api/member-si")
 def api_member_si(days: int = Query(7, ge=1, le=14)):
-    """최근 N일간 멤버시·데뷔시 오전/오후 정시 글 개수(2글자+시 단어 포함 기준) 및 참여 인원 집계"""
+    """최근 N일간 멤버시·데뷔시 오전/오후 정시 글 개수(제목 내 '시' 포함 기준) 및 참여 인원 집계"""
     now_kst = datetime.now(KST).replace(tzinfo=None)
     today_date = now_kst.date()
     start_date = today_date - timedelta(days=days - 1)
@@ -664,34 +664,18 @@ def api_member_si(days: int = Query(7, ge=1, le=14)):
                     EXTRACT(HOUR FROM created_at)::int AS hh,
                     EXTRACT(MINUTE FROM created_at)::int AS mm,
                     COUNT(*) AS raw_count,
-                    COUNT(*) FILTER (WHERE is_si) AS si_count,
-                    COUNT(DISTINCT COALESCE(NULLIF(author_code, ''), nickname)) FILTER (WHERE is_si) AS unique_authors
-                FROM (
-                    SELECT
-                        created_at,
-                        author_code,
-                        nickname,
-                        EXISTS (
-                            SELECT 1
-                            FROM regexp_matches(title, '([가-힣A-Za-z]{2,}시)(?:[^가-힣A-Za-z0-9]|$)', 'g') AS m(w)
-                            WHERE m.w[1] NOT IN (
-                                '다섯시', '여섯시', '일곱시', '여덟시', '아홉시', '열한시', '열두시',
-                                '필요시', '부재시', '우천시', '유사시', '비상시', '유고시',
-                                '출근시', '퇴근시', '입장시', '결제시', '접속시', '확인시', '작성시', '수정시', '삭제시',
-                                '그당시', '이당시', '저당시', '평상시'
-                            )
-                        ) AS is_si
-                    FROM dc_posts
-                    WHERE is_deleted = FALSE
-                      AND created_at >= %s
-                      AND (
-                          (EXTRACT(HOUR FROM created_at) IN (3, 15) AND EXTRACT(MINUTE FROM created_at) = 26) OR
-                          (EXTRACT(HOUR FROM created_at) IN (5, 17) AND EXTRACT(MINUTE FROM created_at) = 25) OR
-                          (EXTRACT(HOUR FROM created_at) IN (8, 20) AND EXTRACT(MINUTE FROM created_at) = 19) OR
-                          (EXTRACT(HOUR FROM created_at) IN (10, 22) AND EXTRACT(MINUTE FROM created_at) = 11) OR
-                          (EXTRACT(HOUR FROM created_at) IN (11, 23) AND EXTRACT(MINUTE FROM created_at) IN (27, 29))
-                      )
-                ) sub
+                    COUNT(*) FILTER (WHERE title ~ '(시|ㅅ\\s*ㅣ)') AS si_count,
+                    COUNT(DISTINCT COALESCE(NULLIF(author_code, ''), nickname)) FILTER (WHERE title ~ '(시|ㅅ\\s*ㅣ)') AS unique_authors
+                FROM dc_posts
+                WHERE is_deleted = FALSE
+                  AND created_at >= %s
+                  AND (
+                      (EXTRACT(HOUR FROM created_at) IN (3, 15) AND EXTRACT(MINUTE FROM created_at) = 26) OR
+                      (EXTRACT(HOUR FROM created_at) IN (5, 17) AND EXTRACT(MINUTE FROM created_at) = 25) OR
+                      (EXTRACT(HOUR FROM created_at) IN (8, 20) AND EXTRACT(MINUTE FROM created_at) = 19) OR
+                      (EXTRACT(HOUR FROM created_at) IN (10, 22) AND EXTRACT(MINUTE FROM created_at) = 11) OR
+                      (EXTRACT(HOUR FROM created_at) IN (11, 23) AND EXTRACT(MINUTE FROM created_at) IN (27, 29))
+                  )
                 GROUP BY 1, 2, 3
             """, (start_dt,))
             rows = cur.fetchall()
@@ -774,19 +758,60 @@ def api_archive_stats(days: int = Query(30, ge=7, le=90), refresh: int = Query(0
             """, (start_dt,))
             day_rows = cur.fetchall()
 
+            cur.execute("""
+                SELECT
+                    EXTRACT(HOUR FROM created_at)::int AS hh,
+                    COUNT(*) AS cnt
+                FROM dc_posts
+                WHERE gallery_id = 'rescene1'
+                  AND is_deleted = FALSE
+                  AND created_at >= %s
+                GROUP BY 1
+                ORDER BY 1 ASC
+            """, (start_dt,))
+            hour_map = {r[0]: r[1] for r in cur.fetchall()}
+
+            cur.execute("""
+                SELECT
+                    COUNT(*) FILTER (WHERE author_code IS NOT NULL AND author_code != '' AND author_code !~ '^\\d+\\.\\d+') AS fixed_cnt,
+                    COUNT(*) FILTER (WHERE author_code IS NULL OR author_code = '' OR author_code ~ '^\\d+\\.\\d+') AS ip_cnt
+                FROM dc_posts
+                WHERE gallery_id = 'rescene1'
+                  AND is_deleted = FALSE
+                  AND created_at >= %s
+            """, (start_dt,))
+            fixed_cnt, ip_cnt = cur.fetchone()
+
     day_map = {r[0]: (r[1], r[2]) for r in day_rows}
     daily = []
+    weekday_sums = {w: [0, 0] for w in weekdays}
     for i in range(days - 1, -1, -1):
         d = today_date - timedelta(days=i)
         cnt, uniq = day_map.get(d, (0, 0))
+        wd = weekdays[d.weekday()]
+        if d != today_date:
+            weekday_sums[wd][0] += cnt
+            weekday_sums[wd][1] += 1
         daily.append({
             "date": d.strftime("%Y-%m-%d"),
             "short_date": d.strftime("%m/%d"),
-            "weekday": weekdays[d.weekday()],
+            "weekday": wd,
             "is_today": (d == today_date),
             "post_count": cnt,
             "unique_authors": uniq,
         })
+
+    hourly = [{"hour": h, "label": f"{h:02d}", "count": hour_map.get(h, 0)} for h in range(24)]
+    peak_hour = max(hourly, key=lambda x: x["count"]) if hourly else {"hour": 0, "label": "00", "count": 0}
+    weekday_avg = [
+        {
+            "weekday": w,
+            "avg_count": round(weekday_sums[w][0] / weekday_sums[w][1]) if weekday_sums[w][1] > 0 else 0,
+        }
+        for w in weekdays
+    ]
+    total_auth = (fixed_cnt or 0) + (ip_cnt or 0)
+    fixed_pct = round(((fixed_cnt or 0) / total_auth) * 100, 1) if total_auth > 0 else 0.0
 
     today_count = daily[-1]["post_count"] if daily else 0
     yesterday_count = daily[-2]["post_count"] if len(daily) >= 2 else 0
@@ -807,8 +832,14 @@ def api_archive_stats(days: int = Query(30, ge=7, le=90), refresh: int = Query(0
             "avg_daily_count": avg_daily,
             "total_period_count": total_period,
             "max_day": max_day,
+            "peak_hour": peak_hour,
+            "fixed_count": fixed_cnt or 0,
+            "ip_count": ip_cnt or 0,
+            "fixed_pct": fixed_pct,
         },
         "daily": daily,
+        "hourly": hourly,
+        "weekday_avg": weekday_avg,
         "today_member_si": {
             "total": today_si_day.get("day_si_total", 0),
             "slots": today_si_day.get("slots", []),

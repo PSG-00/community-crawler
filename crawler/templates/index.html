@@ -68,17 +68,17 @@
 
         <!-- 3분할 네비게이션 탭 -->
         <div class="max-w-4xl mx-auto px-2.5 pt-1.5 pb-2">
-            <div class="grid grid-cols-4 p-1 bg-indigo-900/60 backdrop-blur-xs rounded-xl border border-indigo-600/50 text-[11px] sm:text-sm font-semibold">
+            <div class="grid grid-cols-3 p-1 bg-indigo-900/60 backdrop-blur-xs rounded-xl border border-indigo-600/50 text-xs sm:text-sm font-semibold">
                 <!-- 탭 1: 아카이브 검색 -->
                 <button type="button" id="tabBtnSearch" onclick="switchMainTab('search')"
-                        class="w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1 whitespace-nowrap {% if active_tab not in ('topics', 'si', 'stats') %}bg-white text-indigo-700 shadow-sm font-bold{% else %}text-indigo-200 hover:text-white font-medium{% endif %}">
+                        class="w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap {% if active_tab not in ('topics', 'si', 'stats') %}bg-white text-indigo-700 shadow-sm font-bold{% else %}text-indigo-200 hover:text-white font-medium{% endif %}">
                     <i class="fa-solid fa-magnifying-glass text-xs"></i>
                     <span>게시글 검색</span>
                 </button>
 
                 <!-- 탭 2: 실시간 트렌드 -->
                 <button type="button" id="tabBtnTopics" onclick="switchMainTab('topics')"
-                        class="w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1 whitespace-nowrap {% if active_tab == 'topics' %}bg-white text-indigo-700 shadow-sm font-bold{% else %}text-indigo-200 hover:text-white font-medium{% endif %}">
+                        class="w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap {% if active_tab == 'topics' %}bg-white text-indigo-700 shadow-sm font-bold{% else %}text-indigo-200 hover:text-white font-medium{% endif %}">
                     <span class="relative flex h-2 w-2">
                         <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75"></span>
                         <span class="relative inline-flex rounded-full h-2 w-2 bg-amber-400"></span>
@@ -89,16 +89,9 @@
                     {% endif %}
                 </button>
 
-                <!-- 탭 3: 멤버시 정시 통계 -->
-                <button type="button" id="tabBtnSi" onclick="switchMainTab('si')"
-                        class="w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1 whitespace-nowrap {% if active_tab == 'si' %}bg-white text-indigo-700 shadow-sm font-bold{% else %}text-indigo-200 hover:text-white font-medium{% endif %}">
-                    <i class="fa-regular fa-clock text-xs text-emerald-300"></i>
-                    <span>멤버시 정시</span>
-                </button>
-
-                <!-- 탭 4: 아카이브 통계 -->
+                <!-- 탭 3: 아카이브 통계 -->
                 <button type="button" id="tabBtnStats" onclick="switchMainTab('stats')"
-                        class="w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1 whitespace-nowrap {% if active_tab == 'stats' %}bg-white text-indigo-700 shadow-sm font-bold{% else %}text-indigo-200 hover:text-white font-medium{% endif %}">
+                        class="w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap {% if active_tab in ('stats', 'si') %}bg-white text-indigo-700 shadow-sm font-bold{% else %}text-indigo-200 hover:text-white font-medium{% endif %}">
                     <i class="fa-solid fa-chart-column text-xs text-sky-300"></i>
                     <span>아카이브 통계</span>
                 </button>
@@ -478,12 +471,18 @@
         <div id="viewMemberSi" class="{% if active_tab != 'si' %}hidden{% endif %} space-y-4">
             <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
+                    <div class="flex items-center gap-2 mb-1">
+                        <button type="button" onclick="switchMainTab('stats')"
+                                class="text-xs font-bold text-indigo-600 hover:text-indigo-800 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-200 cursor-pointer transition">
+                            ← 아카이브 통계
+                        </button>
+                    </div>
                     <h2 class="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
                         <i class="fa-regular fa-clock text-indigo-600"></i>
                         <span>최근 7일 멤버시 · 데뷔시 정시 현황</span>
                     </h2>
                     <p class="text-xs text-slate-500 mt-1 break-keep">
-                        각 정시(오전/오후) 1분 동안 제목이 <b>'~시'</b>로 끝나는 글 개수와 참여 인원(중복 작성자 제외)을 집계합니다. 셀을 누르면 해당 분의 글을 바로 볼 수 있습니다.
+                        각 정시(오전/오후) 1분 동안 제목에 <b>'시'</b>가 포함된 글 개수와 참여 인원(중복 작성자 제외)을 집계합니다. 셀을 누르면 해당 분의 글을 바로 볼 수 있습니다.
                     </p>
                 </div>
                 <button type="button" onclick="loadMemberSi(true)"
@@ -515,9 +514,8 @@
                     </p>
                 </div>
                 <div class="flex items-center gap-1.5 self-end sm:self-auto">
-                    <button type="button" onclick="loadArchiveStats(14)" id="statsDays14" class="stats-days-btn px-2.5 py-1.5 text-xs rounded-lg font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer transition">14일</button>
+                    <button type="button" onclick="loadArchiveStats(7)" id="statsDays7" class="stats-days-btn px-2.5 py-1.5 text-xs rounded-lg font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer transition">7일</button>
                     <button type="button" onclick="loadArchiveStats(30)" id="statsDays30" class="stats-days-btn px-2.5 py-1.5 text-xs rounded-lg font-bold bg-indigo-600 text-white cursor-pointer transition">30일</button>
-                    <button type="button" onclick="loadArchiveStats(60)" id="statsDays60" class="stats-days-btn px-2.5 py-1.5 text-xs rounded-lg font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer transition">60일</button>
                     <button type="button" onclick="loadArchiveStats(90)" id="statsDays90" class="stats-days-btn px-2.5 py-1.5 text-xs rounded-lg font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer transition">90일</button>
                     <button type="button" onclick="loadArchiveStats(currentStatsDays, true)" title="새로고침"
                             class="bg-indigo-50 hover:bg-indigo-600 hover:text-white text-indigo-700 border border-indigo-200 text-xs font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer">
@@ -541,7 +539,7 @@
     </footer>
 
     <script>
-        // ================= 상단 4분할 네비게이션 탭 전환 =================
+        // ================= 상단 3분할 네비게이션 탭 전환 =================
         let memberSiLoaded = false;
         let archiveStatsLoaded = false;
         let currentStatsDays = 30;
@@ -552,11 +550,10 @@
             const viewStats = document.getElementById('viewStats');
             const btnSearch = document.getElementById('tabBtnSearch');
             const btnTopics = document.getElementById('tabBtnTopics');
-            const btnSi = document.getElementById('tabBtnSi');
             const btnStats = document.getElementById('tabBtnStats');
 
-            const activeCls = "w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1 whitespace-nowrap bg-white text-indigo-700 shadow-sm font-bold text-[11px] sm:text-sm";
-            const inactiveCls = "w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1 whitespace-nowrap text-indigo-200 hover:text-white font-medium text-[11px] sm:text-sm";
+            const activeCls = "w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap bg-white text-indigo-700 shadow-sm font-bold text-xs sm:text-sm";
+            const inactiveCls = "w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap text-indigo-200 hover:text-white font-medium text-xs sm:text-sm";
 
             if (viewSearch) viewSearch.classList.add('hidden');
             if (viewTopics) viewTopics.classList.add('hidden');
@@ -564,7 +561,6 @@
             if (viewStats) viewStats.classList.add('hidden');
             if (btnSearch) btnSearch.className = inactiveCls;
             if (btnTopics) btnTopics.className = inactiveCls;
-            if (btnSi) btnSi.className = inactiveCls;
             if (btnStats) btnStats.className = inactiveCls;
 
             if (tab === 'topics') {
@@ -573,7 +569,7 @@
                 if (window.location.hash !== '#topics') history.replaceState(null, '', '#topics');
             } else if (tab === 'si') {
                 if (viewSi) viewSi.classList.remove('hidden');
-                if (btnSi) btnSi.className = activeCls;
+                if (btnStats) btnStats.className = activeCls;
                 if (window.location.hash !== '#si') history.replaceState(null, '', '#si');
                 if (!memberSiLoaded) loadMemberSi();
             } else if (tab === 'stats') {
@@ -818,7 +814,70 @@
                     </div>
                 </div>`;
 
-                container.innerHTML = summaryHtml + chartHtml + siSectionHtml;
+                const extraStatsHtml = (() => {
+                    const hourly = data.hourly || [];
+                    const maxHr = Math.max(1, ...hourly.map(h => h.count));
+                    const peakHr = s.peak_hour || { label: '-', count: 0 };
+                    const hourBars = hourly.map((h, idx) => {
+                        const pct = h.count > 0 ? Math.max(6, Math.round((h.count / maxHr) * 100)) : 2;
+                        const isPeak = h.hour === peakHr.hour && h.count > 0;
+                        const cls = isPeak ? 'bg-amber-500 hover:bg-amber-600' : 'bg-sky-500 hover:bg-sky-600';
+                        return `
+                        <div class="group flex-1 flex flex-col items-center justify-end h-full relative" title="${h.label}시: ${h.count.toLocaleString()}건">
+                            <div class="hidden group-hover:block absolute -top-7 z-20 bg-slate-900 text-white text-[10px] font-mono px-1.5 py-0.5 rounded whitespace-nowrap pointer-events-none">
+                                ${h.label}시 · ${h.count.toLocaleString()}건
+                            </div>
+                            <div class="w-full rounded-t-xs transition-all ${cls}" style="height: ${pct}%;"></div>
+                            <div class="h-4 mt-1 text-[9px] font-mono ${isPeak ? 'text-amber-700 font-bold' : 'text-slate-400'}">
+                                ${idx % 3 === 0 ? h.label : ''}
+                            </div>
+                        </div>`;
+                    }).join('');
+
+                    const wds = data.weekday_avg || [];
+                    const maxWd = Math.max(1, ...wds.map(w => w.avg_count));
+                    const wdBars = wds.map(w => {
+                        const pct = w.avg_count > 0 ? Math.max(10, Math.round((w.avg_count / maxWd) * 100)) : 4;
+                        const isTop = w.avg_count === maxWd && w.avg_count > 0;
+                        return `
+                        <div class="flex-1 flex flex-col items-center justify-end h-full">
+                            <div class="text-[10px] font-mono font-bold ${isTop ? 'text-indigo-700' : 'text-slate-500'} mb-1">${w.avg_count.toLocaleString()}</div>
+                            <div class="w-full max-w-[26px] rounded-t-md ${isTop ? 'bg-indigo-600' : 'bg-indigo-300'}" style="height: ${pct}%;"></div>
+                            <div class="text-[11px] font-bold text-slate-600 mt-1">${w.weekday}</div>
+                        </div>`;
+                    }).join('');
+
+                    const fPct = s.fixed_pct || 0;
+                    const iPct = Math.max(0, (100 - fPct)).toFixed(1);
+                    return `
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
+                            <div class="flex items-center justify-between gap-2 mb-3">
+                                <div class="text-xs sm:text-sm font-extrabold text-slate-900">🕒 시간대별 활동 분포 (00~23시)</div>
+                                <span class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full font-mono">피크 ${peakHr.label}시</span>
+                            </div>
+                            <div class="h-36 pt-6 flex items-end gap-0.5 border-b border-slate-200">${hourBars}</div>
+                        </div>
+                        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-col justify-between gap-4">
+                            <div>
+                                <div class="text-xs sm:text-sm font-extrabold text-slate-900 mb-3">📅 요일별 평균 작성 글 수</div>
+                                <div class="h-24 pt-2 flex items-end gap-1.5 border-b border-slate-200 pb-1">${wdBars}</div>
+                            </div>
+                            <div class="pt-1">
+                                <div class="flex items-center justify-between text-xs mb-1.5">
+                                    <span class="font-bold text-slate-700">👤 고정닉(식별코드) vs 유동(IP) 비율</span>
+                                    <span class="font-mono text-[11px] text-slate-500">고닉 <b>${fPct}%</b> · 유동 <b>${iPct}%</b></span>
+                                </div>
+                                <div class="w-full h-3 rounded-full overflow-hidden bg-slate-200 flex">
+                                    <div class="bg-indigo-600 h-full" style="width: ${fPct}%" title="고정닉 ${(s.fixed_count || 0).toLocaleString()}건"></div>
+                                    <div class="bg-slate-400 h-full" style="width: ${iPct}%" title="유동 ${(s.ip_count || 0).toLocaleString()}건"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>`;
+                })();
+
+                container.innerHTML = summaryHtml + chartHtml + siSectionHtml + extraStatsHtml;
             } catch (err) {
                 console.error("통계 로드 실패:", err);
                 container.innerHTML = `<div class="bg-white rounded-2xl border border-rose-200 p-8 text-center text-rose-500 text-sm">통계 데이터를 불러오지 못했습니다.</div>`;

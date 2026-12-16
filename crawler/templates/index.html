@@ -767,19 +767,21 @@
                             : (isMax ? 'bg-amber-500 hover:bg-amber-600' : 'bg-indigo-500 hover:bg-indigo-600');
                         const dayUrl = `/?period=custom&start_date=${encodeURIComponent(d.date + 'T00:00')}&end_date=${encodeURIComponent(d.date + 'T23:59')}`;
                         return `
-                        <a href="${dayUrl}" class="group flex-1 flex flex-col items-center justify-end h-full relative" title="${d.date} (${d.weekday}): ${d.post_count.toLocaleString()}건 · ${d.unique_authors.toLocaleString()}명">
+                        <a href="${dayUrl}" class="group flex-1 min-w-0 flex flex-col items-center h-full relative" title="${d.date} (${d.weekday}): ${d.post_count.toLocaleString()}건 · ${d.unique_authors.toLocaleString()}명">
                             <div class="hidden group-hover:flex flex-col items-center absolute -top-11 z-20 bg-slate-900 text-white text-[10px] px-2 py-1 rounded-lg whitespace-nowrap shadow-md pointer-events-none">
                                 <span class="font-bold">${d.short_date}(${d.weekday}) · ${d.post_count.toLocaleString()}건</span>
                                 <span class="text-slate-300">작성자 ${d.unique_authors.toLocaleString()}명</span>
                             </div>
-                            <div class="w-full max-w-[32px] rounded-t-md transition-all ${barColor}" style="height: ${pct}%;"></div>
-                            <div class="h-4 mt-1 text-[10px] font-mono ${d.is_today ? 'text-emerald-700 font-bold' : 'text-slate-500'} whitespace-nowrap">
-                                ${d.short_date}(${d.weekday})
+                            <div class="flex-1 w-full flex items-end justify-center">
+                                <div class="w-full max-w-[30px] rounded-t-md transition-all ${barColor}" style="height: ${pct}%;"></div>
+                            </div>
+                            <div class="h-4 mt-1 text-[9px] sm:text-[10px] font-mono ${d.is_today ? 'text-emerald-700 font-bold' : 'text-slate-500'} whitespace-nowrap truncate max-w-full">
+                                ${d.short_date}<span class="hidden sm:inline">(${d.weekday})</span>
                             </div>
                         </a>`;
                     }).join('');
                     chartBodyHtml = `
-                    <div class="h-52 pt-10 px-2 flex items-end gap-2 w-full border-b border-slate-200">
+                    <div class="h-48 pt-6 px-1 sm:px-2 flex items-end gap-1 sm:gap-2 w-full border-b border-slate-200">
                         ${barsHtml}
                     </div>`;
                 } else {
@@ -945,11 +947,13 @@
                         const isPeak = h.hour === peakHr.hour && h.count > 0;
                         const cls = isPeak ? 'bg-amber-500 hover:bg-amber-600' : 'bg-sky-500 hover:bg-sky-600';
                         return `
-                        <div class="group flex-1 flex flex-col items-center justify-end h-full relative" title="${h.label}시: ${h.count.toLocaleString()}건">
+                        <div class="group flex-1 min-w-0 flex flex-col items-center h-full relative" title="${h.label}시: ${h.count.toLocaleString()}건">
                             <div class="hidden group-hover:block absolute -top-7 z-20 bg-slate-900 text-white text-[10px] font-mono px-1.5 py-0.5 rounded whitespace-nowrap pointer-events-none">
                                 ${h.label}시 · ${h.count.toLocaleString()}건
                             </div>
-                            <div class="w-full rounded-t-xs transition-all ${cls}" style="height: ${pct}%;"></div>
+                            <div class="flex-1 w-full flex items-end justify-center">
+                                <div class="w-full rounded-t-xs transition-all ${cls}" style="height: ${pct}%;"></div>
+                            </div>
                             <div class="h-4 mt-1 text-[9px] font-mono ${isPeak ? 'text-amber-700 font-bold' : 'text-slate-400'}">
                                 ${idx % 3 === 0 ? h.label : ''}
                             </div>
@@ -962,25 +966,27 @@
                         const pct = w.avg_count > 0 ? Math.max(10, Math.round((w.avg_count / maxWd) * 100)) : 4;
                         const isTop = w.avg_count === maxWd && w.avg_count > 0;
                         return `
-                        <div class="flex-1 flex flex-col items-center justify-end h-full">
-                            <div class="text-[10px] font-mono font-bold ${isTop ? 'text-indigo-700' : 'text-slate-500'} mb-1">${w.avg_count.toLocaleString()}</div>
-                            <div class="w-full max-w-[28px] rounded-t-md ${isTop ? 'bg-indigo-600' : 'bg-indigo-300'}" style="height: ${pct}%;"></div>
+                        <div class="flex-1 min-w-0 flex flex-col items-center h-full">
+                            <div class="text-[9px] sm:text-[10px] font-mono font-bold ${isTop ? 'text-indigo-700' : 'text-slate-500'} mb-1 truncate max-w-full">${w.avg_count.toLocaleString()}</div>
+                            <div class="flex-1 w-full flex items-end justify-center">
+                                <div class="w-full max-w-[26px] rounded-t-md ${isTop ? 'bg-indigo-600' : 'bg-indigo-300'}" style="height: ${pct}%;"></div>
+                            </div>
                             <div class="text-[11px] font-bold text-slate-600 mt-1">${w.weekday}</div>
                         </div>`;
                     }).join('');
 
                     return `
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
+                        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs min-w-0">
                             <div class="flex items-center justify-between gap-2 mb-3">
                                 <div class="text-xs sm:text-sm font-extrabold text-slate-900">🕒 시간대별 활동 분포 (00~23시)</div>
                                 <span class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full font-mono">피크 ${peakHr.label}시</span>
                             </div>
-                            <div class="h-36 pt-6 flex items-end gap-0.5 border-b border-slate-200">${hourBars}</div>
+                            <div class="h-36 pt-5 flex items-end gap-0.5 border-b border-slate-200">${hourBars}</div>
                         </div>
-                        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
+                        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs min-w-0">
                             <div class="text-xs sm:text-sm font-extrabold text-slate-900 mb-3">📅 요일별 평균 작성 글 수</div>
-                            <div class="h-36 pt-4 flex items-end gap-2 border-b border-slate-200 pb-1">${wdBars}</div>
+                            <div class="h-36 pt-2 flex items-end gap-1 sm:gap-2 border-b border-slate-200 pb-1">${wdBars}</div>
                         </div>
                     </div>`;
                 })();

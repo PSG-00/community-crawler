@@ -732,85 +732,143 @@
                     </div>
                 </div>`;
 
-                const labelStep = days <= 14 ? 1 : (days <= 30 ? 3 : 7);
-                const barsHtml = daily.map((d, idx) => {
-                    const pct = Math.max(3, Math.round((d.post_count / maxCnt) * 100));
-                    const isMax = s.max_day && d.date === s.max_day.date && d.post_count > 0;
-                    const barColor = d.is_today
-                        ? 'bg-emerald-500 hover:bg-emerald-600'
-                        : (isMax ? 'bg-amber-500 hover:bg-amber-600' : 'bg-indigo-500 hover:bg-indigo-600');
-                    const showLabel = (idx % labelStep === 0) || idx === daily.length - 1;
-                    const dayUrl = `/?period=custom&start_date=${encodeURIComponent(d.date + 'T00:00')}&end_date=${encodeURIComponent(d.date + 'T23:59')}`;
-                    return `
-                    <a href="${dayUrl}" class="group flex-1 min-w-[10px] flex flex-col items-center justify-end h-full relative" title="${d.date} (${d.weekday}): ${d.post_count.toLocaleString()}건 · ${d.unique_authors.toLocaleString()}명">
-                        <div class="hidden group-hover:flex flex-col items-center absolute -top-11 z-20 bg-slate-900 text-white text-[10px] px-2 py-1 rounded-lg whitespace-nowrap shadow-md pointer-events-none">
-                            <span class="font-bold">${d.short_date}(${d.weekday}) · ${d.post_count.toLocaleString()}건</span>
-                            <span class="text-slate-300">작성자 ${d.unique_authors.toLocaleString()}명</span>
+                let chartBodyHtml = '';
+                if (days <= 7) {
+                    const barsHtml = daily.map(d => {
+                        const pct = Math.max(4, Math.round((d.post_count / maxCnt) * 100));
+                        const isMax = s.max_day && d.date === s.max_day.date && d.post_count > 0;
+                        const barColor = d.is_today
+                            ? 'bg-emerald-500 hover:bg-emerald-600'
+                            : (isMax ? 'bg-amber-500 hover:bg-amber-600' : 'bg-indigo-500 hover:bg-indigo-600');
+                        const dayUrl = `/?period=custom&start_date=${encodeURIComponent(d.date + 'T00:00')}&end_date=${encodeURIComponent(d.date + 'T23:59')}`;
+                        return `
+                        <a href="${dayUrl}" class="group flex-1 flex flex-col items-center justify-end h-full relative" title="${d.date} (${d.weekday}): ${d.post_count.toLocaleString()}건 · ${d.unique_authors.toLocaleString()}명">
+                            <div class="hidden group-hover:flex flex-col items-center absolute -top-11 z-20 bg-slate-900 text-white text-[10px] px-2 py-1 rounded-lg whitespace-nowrap shadow-md pointer-events-none">
+                                <span class="font-bold">${d.short_date}(${d.weekday}) · ${d.post_count.toLocaleString()}건</span>
+                                <span class="text-slate-300">작성자 ${d.unique_authors.toLocaleString()}명</span>
+                            </div>
+                            <div class="w-full max-w-[32px] rounded-t-md transition-all ${barColor}" style="height: ${pct}%;"></div>
+                            <div class="h-4 mt-1 text-[10px] font-mono ${d.is_today ? 'text-emerald-700 font-bold' : 'text-slate-500'} whitespace-nowrap">
+                                ${d.short_date}(${d.weekday})
+                            </div>
+                        </a>`;
+                    }).join('');
+                    chartBodyHtml = `
+                    <div class="h-52 pt-10 px-2 flex items-end gap-2 w-full border-b border-slate-200">
+                        ${barsHtml}
+                    </div>`;
+                } else {
+                    const W = 720, H = 180, padX = 16, padY = 18;
+                    const plotW = W - padX * 2, plotH = H - padY * 2;
+                    const n = Math.max(1, daily.length - 1);
+                    const pts = daily.map((d, idx) => {
+                        const x = padX + (daily.length === 1 ? plotW / 2 : (idx / n) * plotW);
+                        const y = padY + plotH - ((d.post_count / maxCnt) * plotH);
+                        return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), d };
+                    });
+                    const polyPts = pts.map(p => `${p.x},${p.y}`).join(' ');
+                    const areaPts = `${padX},${padY + plotH} ${polyPts} ${padX + plotW},${padY + plotH}`;
+                    const dotR = days <= 30 ? 4 : 2.6;
+                    const dotsSvg = pts.map(p => {
+                        const d = p.d;
+                        const isMax = s.max_day && d.date === s.max_day.date && d.post_count > 0;
+                        const fill = d.is_today ? '#10b981' : (isMax ? '#f59e0b' : '#4f46e5');
+                        const dayUrl = `/?period=custom&start_date=${encodeURIComponent(d.date + 'T00:00')}&end_date=${encodeURIComponent(d.date + 'T23:59')}`;
+                        return `
+                        <a href="${dayUrl}" class="cursor-pointer group">
+                            <circle cx="${p.x}" cy="${p.y}" r="${dotR}" fill="${fill}" stroke="#ffffff" stroke-width="1.5" />
+                            <circle cx="${p.x}" cy="${p.y}" r="11" fill="transparent"
+                                onmouseenter="showDailyDotInfo('${d.short_date}(${d.weekday})', ${d.post_count}, ${d.unique_authors})"
+                                ontouchstart="showDailyDotInfo('${d.short_date}(${d.weekday})', ${d.post_count}, ${d.unique_authors})" />
+                        </a>`;
+                    }).join('');
+
+                    const labelCount = 6;
+                    const xLabels = [];
+                    for (let k = 0; k < labelCount; k++) {
+                        const idx = Math.min(daily.length - 1, Math.round((k / (labelCount - 1)) * (daily.length - 1)));
+                        if (daily[idx]) xLabels.push(`<span>${daily[idx].short_date}</span>`);
+                    }
+
+                    chartBodyHtml = `
+                    <div class="relative">
+                        <div id="dailyDotInfo" class="text-[11px] font-mono text-slate-500 mb-1.5 h-5 flex items-center justify-between">
+                            <span>점 위에 마우스를 올리거나 터치하면 날짜별 건수가 표시됩니다.</span>
+                            <span class="text-slate-400">최고 ${maxCnt.toLocaleString()}건</span>
                         </div>
-                        <div class="w-full max-w-[20px] rounded-t-md transition-all ${barColor}" style="height: ${pct}%;"></div>
-                        <div class="h-4 mt-1 text-[9px] font-mono ${d.is_today ? 'text-emerald-700 font-bold' : 'text-slate-400'} whitespace-nowrap">
-                            ${showLabel ? d.short_date : ''}
+                        <svg viewBox="0 0 ${W} ${H}" class="w-full h-44 sm:h-48 overflow-visible">
+                            <line x1="${padX}" y1="${padY}" x2="${W - padX}" y2="${padY}" stroke="#e2e8f0" stroke-dasharray="3 3" />
+                            <line x1="${padX}" y1="${padY + plotH / 2}" x2="${W - padX}" y2="${padY + plotH / 2}" stroke="#e2e8f0" stroke-dasharray="3 3" />
+                            <line x1="${padX}" y1="${padY + plotH}" x2="${W - padX}" y2="${padY + plotH}" stroke="#cbd5e1" />
+                            <polygon points="${areaPts}" fill="rgba(99, 102, 241, 0.08)" />
+                            <polyline fill="none" stroke="#6366f1" stroke-width="2" stroke-linejoin="round" points="${polyPts}" />
+                            ${dotsSvg}
+                        </svg>
+                        <div class="flex justify-between text-[10px] font-mono text-slate-400 px-1 mt-1">
+                            ${xLabels.join('')}
                         </div>
-                    </a>`;
-                }).join('');
+                    </div>`;
+                }
 
                 const chartHtml = `
                 <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
                     <div class="flex items-center justify-between gap-2 mb-3">
                         <div class="text-xs sm:text-sm font-extrabold text-slate-900">📊 일별 작성 글 수 추이 (최근 ${days}일)</div>
                         <div class="flex items-center gap-2.5 text-[11px] text-slate-500">
-                            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-emerald-500"></span>오늘</span>
-                            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-amber-500"></span>최고</span>
-                            <span class="hidden sm:inline text-slate-400">막대 클릭 시 해당 날짜 글 보기</span>
+                            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>오늘</span>
+                            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>최고</span>
+                            <span class="hidden sm:inline text-slate-400">클릭 시 해당 날짜 글 보기</span>
                         </div>
                     </div>
-                    <div class="overflow-x-auto pb-1">
-                        <div class="h-52 pt-10 px-1 flex items-end gap-1 ${days > 45 ? 'min-w-[640px]' : 'w-full'} border-b border-slate-200">
-                            ${barsHtml}
-                        </div>
-                    </div>
+                    ${chartBodyHtml}
                 </div>`;
 
                 const tSi = data.today_member_si || { total: 0, slots: [] };
-                const siCardsHtml = (tSi.slots || []).map(sl => {
-                    const fmtSlot = (p, label) => {
-                        if (p.is_future) return `<span class="text-slate-300 font-mono text-[11px]">${label} ${p.time} · -</span>`;
-                        const u = `/?period=custom&start_date=${encodeURIComponent(p.search_dt)}&end_date=${encodeURIComponent(p.search_dt)}`;
-                        return `<a href="${u}" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border ${p.si_count > 0 ? 'bg-indigo-50/70 border-indigo-200 text-indigo-800 hover:bg-indigo-100' : 'bg-slate-50 border-slate-200 text-slate-400'} text-[11px] font-mono transition">
-                            <span>${label} ${p.time}</span>
-                            <b>${p.si_count}건</b>
-                            <span class="text-slate-500">(${p.unique_authors}명)</span>
-                        </a>`;
-                    };
+                window._todaySiSlots = tSi.slots || [];
+                const maxSiVal = Math.max(1, ...window._todaySiSlots.map(sl => Math.max(sl.am.si_count + sl.pm.si_count, sl.am.unique_authors + sl.pm.unique_authors)));
+                const siDualBarsHtml = window._todaySiSlots.map((sl, idx) => {
+                    const totalPosts = sl.am.si_count + sl.pm.si_count;
+                    const totalUniq = sl.am.unique_authors + sl.pm.unique_authors;
+                    const hPosts = totalPosts > 0 ? Math.max(8, Math.round((totalPosts / maxSiVal) * 100)) : 3;
+                    const hUniq = totalUniq > 0 ? Math.max(8, Math.round((totalUniq / maxSiVal) * 100)) : 3;
                     return `
-                    <div class="bg-slate-50/80 border border-slate-200 rounded-xl p-3 flex flex-col gap-2">
-                        <div class="flex items-center justify-between">
-                            <span class="font-extrabold text-sm text-slate-900">${sl.name}</span>
-                            <span class="text-[11px] font-bold text-indigo-600 font-mono">합계 ${(sl.am.si_count + sl.pm.si_count).toLocaleString()}건</span>
+                    <button type="button" onclick="selectSiSlot(${idx})" onmouseenter="selectSiSlot(${idx})"
+                            class="group flex-1 flex flex-col items-center justify-end h-full cursor-pointer rounded-xl px-1 pt-2 hover:bg-slate-50 focus:outline-none transition relative">
+                        <div class="hidden sm:group-hover:flex flex-col items-center absolute -top-11 z-20 bg-slate-900 text-white text-[10px] px-2 py-1 rounded-lg whitespace-nowrap shadow-md pointer-events-none">
+                            <span class="font-bold">${sl.name}</span>
+                            <span class="text-indigo-300">실제 ${totalPosts}건 · 중복제거 ${totalUniq}명</span>
                         </div>
-                        <div class="flex flex-wrap gap-1.5">
-                            ${fmtSlot(sl.am, '오전')}
-                            ${fmtSlot(sl.pm, '오후')}
+                        <div class="w-full flex items-end justify-center gap-1 h-32">
+                            <div class="w-3 sm:w-4 bg-indigo-500 group-hover:bg-indigo-600 rounded-t-md transition-all" style="height: ${hPosts}%;"></div>
+                            <div class="w-3 sm:w-4 bg-emerald-400 group-hover:bg-emerald-500 rounded-t-md transition-all" style="height: ${hUniq}%;"></div>
                         </div>
-                    </div>`;
+                        <div class="mt-1.5 text-[11px] font-bold text-slate-700 group-hover:text-indigo-700 whitespace-nowrap">${sl.name}</div>
+                    </button>`;
                 }).join('');
 
                 const siSectionHtml = `
                 <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3">
-                    <div class="flex items-center justify-between gap-2">
-                        <div>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-2 flex-wrap">
                             <h3 class="text-xs sm:text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
                                 <i class="fa-regular fa-clock text-emerald-600"></i>
                                 <span>오늘의 멤버시 · 데뷔시 현황</span>
-                                <span class="text-[11px] bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full font-mono">총 ${(tSi.total || 0).toLocaleString()}건</span>
                             </h3>
+                            <div class="flex items-center gap-2 text-[11px] text-slate-500">
+                                <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-indigo-500"></span>실제 건수</span>
+                                <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-emerald-400"></span>중복 제거</span>
+                            </div>
                         </div>
                         <button type="button" onclick="switchMainTab('si')" class="text-xs font-bold text-indigo-600 hover:underline cursor-pointer shrink-0">
                             7일 전체표 보기 →
                         </button>
                     </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                        ${siCardsHtml}
+                    <div class="grid grid-cols-6 gap-1 sm:gap-2 border-b border-slate-200 pb-2 pt-4">
+                        ${siDualBarsHtml}
+                    </div>
+                    <div id="siSlotDetail" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2">
+                        <span>막대를 누르거나 마우스를 올리면 상세 건수와 시간별 글 링크가 표시됩니다.</span>
+                        <span class="font-mono font-bold text-indigo-700">오늘 합계 ${(tSi.total || 0).toLocaleString()}건</span>
                     </div>
                 </div>`;
 
@@ -842,13 +900,11 @@
                         return `
                         <div class="flex-1 flex flex-col items-center justify-end h-full">
                             <div class="text-[10px] font-mono font-bold ${isTop ? 'text-indigo-700' : 'text-slate-500'} mb-1">${w.avg_count.toLocaleString()}</div>
-                            <div class="w-full max-w-[26px] rounded-t-md ${isTop ? 'bg-indigo-600' : 'bg-indigo-300'}" style="height: ${pct}%;"></div>
+                            <div class="w-full max-w-[28px] rounded-t-md ${isTop ? 'bg-indigo-600' : 'bg-indigo-300'}" style="height: ${pct}%;"></div>
                             <div class="text-[11px] font-bold text-slate-600 mt-1">${w.weekday}</div>
                         </div>`;
                     }).join('');
 
-                    const fPct = s.fixed_pct || 0;
-                    const iPct = Math.max(0, (100 - fPct)).toFixed(1);
                     return `
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
@@ -858,21 +914,9 @@
                             </div>
                             <div class="h-36 pt-6 flex items-end gap-0.5 border-b border-slate-200">${hourBars}</div>
                         </div>
-                        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-col justify-between gap-4">
-                            <div>
-                                <div class="text-xs sm:text-sm font-extrabold text-slate-900 mb-3">📅 요일별 평균 작성 글 수</div>
-                                <div class="h-24 pt-2 flex items-end gap-1.5 border-b border-slate-200 pb-1">${wdBars}</div>
-                            </div>
-                            <div class="pt-1">
-                                <div class="flex items-center justify-between text-xs mb-1.5">
-                                    <span class="font-bold text-slate-700">👤 고정닉(식별코드) vs 유동(IP) 비율</span>
-                                    <span class="font-mono text-[11px] text-slate-500">고닉 <b>${fPct}%</b> · 유동 <b>${iPct}%</b></span>
-                                </div>
-                                <div class="w-full h-3 rounded-full overflow-hidden bg-slate-200 flex">
-                                    <div class="bg-indigo-600 h-full" style="width: ${fPct}%" title="고정닉 ${(s.fixed_count || 0).toLocaleString()}건"></div>
-                                    <div class="bg-slate-400 h-full" style="width: ${iPct}%" title="유동 ${(s.ip_count || 0).toLocaleString()}건"></div>
-                                </div>
-                            </div>
+                        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
+                            <div class="text-xs sm:text-sm font-extrabold text-slate-900 mb-3">📅 요일별 평균 작성 글 수</div>
+                            <div class="h-36 pt-4 flex items-end gap-2 border-b border-slate-200 pb-1">${wdBars}</div>
                         </div>
                     </div>`;
                 })();
@@ -884,6 +928,40 @@
             } finally {
                 if (icon) icon.classList.remove('fa-spin');
             }
+        }
+
+        function showDailyDotInfo(label, count, uniq) {
+            const box = document.getElementById('dailyDotInfo');
+            if (!box) return;
+            box.innerHTML = `<span class="text-indigo-700 font-bold">${label} · ${count.toLocaleString()}건 <span class="text-slate-500 font-normal">(작성자 ${uniq.toLocaleString()}명)</span></span><span class="text-slate-400">점 클릭 시 이동</span>`;
+        }
+
+        function selectSiSlot(idx) {
+            const slots = window._todaySiSlots || [];
+            const sl = slots[idx];
+            const box = document.getElementById('siSlotDetail');
+            if (!sl || !box) return;
+            const totalPosts = sl.am.si_count + sl.pm.si_count;
+            const totalUniq = sl.am.unique_authors + sl.pm.unique_authors;
+            const fmt = (p, label) => {
+                if (p.is_future) return `<span class="text-slate-400 font-mono text-[11px]">${label} ${p.time} · 예정</span>`;
+                const u = `/?period=custom&start_date=${encodeURIComponent(p.search_dt)}&end_date=${encodeURIComponent(p.search_dt)}`;
+                return `<a href="${u}" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border ${p.si_count > 0 ? 'bg-white border-indigo-200 text-indigo-800 hover:bg-indigo-50' : 'bg-white border-slate-200 text-slate-400'} text-[11px] font-mono transition">
+                    <span>${label} ${p.time}</span>
+                    <b>${p.si_count}건</b>
+                    <span class="text-slate-500">(${p.unique_authors}명)</span>
+                </a>`;
+            };
+            box.innerHTML = `
+                <div class="flex items-center gap-2 flex-wrap">
+                    <span class="font-extrabold text-slate-900 text-sm">${sl.name}</span>
+                    <span class="text-[11px] font-mono bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded font-bold">실제 ${totalPosts}건</span>
+                    <span class="text-[11px] font-mono bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold">중복제거 ${totalUniq}명</span>
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                    ${fmt(sl.am, '오전')}
+                    ${fmt(sl.pm, '오후')}
+                </div>`;
         }
 
         // 페이지 로드 시 URL 해시 확인

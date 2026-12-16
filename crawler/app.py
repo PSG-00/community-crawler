@@ -771,17 +771,6 @@ def api_archive_stats(days: int = Query(30, ge=7, le=90), refresh: int = Query(0
             """, (start_dt,))
             hour_map = {r[0]: r[1] for r in cur.fetchall()}
 
-            cur.execute("""
-                SELECT
-                    COUNT(*) FILTER (WHERE author_code IS NOT NULL AND author_code != '' AND author_code !~ '^\\d+\\.\\d+') AS fixed_cnt,
-                    COUNT(*) FILTER (WHERE author_code IS NULL OR author_code = '' OR author_code ~ '^\\d+\\.\\d+') AS ip_cnt
-                FROM dc_posts
-                WHERE gallery_id = 'rescene1'
-                  AND is_deleted = FALSE
-                  AND created_at >= %s
-            """, (start_dt,))
-            fixed_cnt, ip_cnt = cur.fetchone()
-
     day_map = {r[0]: (r[1], r[2]) for r in day_rows}
     daily = []
     weekday_sums = {w: [0, 0] for w in weekdays}
@@ -810,8 +799,6 @@ def api_archive_stats(days: int = Query(30, ge=7, le=90), refresh: int = Query(0
         }
         for w in weekdays
     ]
-    total_auth = (fixed_cnt or 0) + (ip_cnt or 0)
-    fixed_pct = round(((fixed_cnt or 0) / total_auth) * 100, 1) if total_auth > 0 else 0.0
 
     today_count = daily[-1]["post_count"] if daily else 0
     yesterday_count = daily[-2]["post_count"] if len(daily) >= 2 else 0
@@ -833,9 +820,6 @@ def api_archive_stats(days: int = Query(30, ge=7, le=90), refresh: int = Query(0
             "total_period_count": total_period,
             "max_day": max_day,
             "peak_hour": peak_hour,
-            "fixed_count": fixed_cnt or 0,
-            "ip_count": ip_cnt or 0,
-            "fixed_pct": fixed_pct,
         },
         "daily": daily,
         "hourly": hourly,

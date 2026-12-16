@@ -1771,17 +1771,20 @@
                         <div class="text-xs font-bold text-slate-700">⏰ 오늘 멤버시 · 데뷔시 출석</div>
                         <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
                             ${(p.today_member_si || []).map(sl => {
-                                const bothFuture = sl.am_future && sl.pm_future;
-                                const boxCls = sl.checked
-                                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                                    : (bothFuture ? 'bg-slate-50 border-dashed border-slate-200 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-500');
-                                const statusTxt = sl.checked
-                                    ? `오전 ${sl.am_count} · 오후 ${sl.pm_count}`
-                                    : (bothFuture ? '예정' : '미참여');
+                                const fmtCell = (cnt, isFuture, label) => {
+                                    if (cnt > 0) {
+                                        return `<div class="rounded-md border border-emerald-300 bg-emerald-100/90 text-emerald-800 px-1.5 py-0.5 text-[10px] font-mono font-bold flex items-center justify-between"><span>${label}</span><span>${cnt}건</span></div>`;
+                                    }
+                                    if (isFuture) {
+                                        return `<div class="rounded-md border border-dashed border-slate-200 bg-slate-50 text-slate-400 px-1.5 py-0.5 text-[10px] font-mono flex items-center justify-between"><span>${label}</span><span>예정</span></div>`;
+                                    }
+                                    return `<div class="rounded-md border border-slate-200 bg-white text-slate-400 px-1.5 py-0.5 text-[10px] font-mono flex items-center justify-between"><span>${label}</span><span>-</span></div>`;
+                                };
                                 return `
-                                <div class="rounded-lg border px-2 py-1.5 text-center ${boxCls}">
-                                    <div class="text-[11px] font-bold truncate">${sl.checked ? '✅ ' : ''}${escapeHtml(sl.name)}</div>
-                                    <div class="text-[10px] font-mono mt-0.5">${statusTxt}</div>
+                                <div class="rounded-xl border ${sl.checked ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 bg-slate-50/60'} p-1.5 space-y-1">
+                                    <div class="text-[11px] font-extrabold text-center ${sl.checked ? 'text-emerald-900' : 'text-slate-700'} truncate">${escapeHtml(sl.name)}</div>
+                                    ${fmtCell(sl.am_count || 0, sl.am_future, '오전')}
+                                    ${fmtCell(sl.pm_count || 0, sl.pm_future, '오후')}
                                 </div>`;
                             }).join('')}
                         </div>

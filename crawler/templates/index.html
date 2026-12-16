@@ -859,8 +859,12 @@
                         const p = sl[periodKey];
                         if (p.is_future) {
                             return `
-                            <button type="button" onclick="selectSiSlot(${idx}, '${periodKey}')" onmouseenter="selectSiSlot(${idx}, '${periodKey}')"
-                                    class="group flex-1 flex flex-col items-center justify-end h-full cursor-pointer rounded-xl px-0.5 pt-2 hover:bg-slate-50 focus:outline-none transition relative">
+                            <button type="button" id="siBar_${periodKey}_${idx}" onclick="selectSiSlot(${idx}, '${periodKey}')"
+                                    class="si-bar-btn group flex-1 flex flex-col items-center justify-end h-full cursor-pointer rounded-xl px-0.5 pt-2 pb-1 hover:bg-slate-100/80 focus:outline-none transition relative">
+                                <div class="hidden sm:group-hover:flex flex-col items-center absolute -top-9 z-20 bg-slate-900 text-white text-[10px] px-2 py-1 rounded-lg whitespace-nowrap shadow-md pointer-events-none">
+                                    <span class="font-bold">${sl.name} (${p.time})</span>
+                                    <span class="text-slate-300">예정</span>
+                                </div>
                                 <div class="w-full flex items-end justify-center h-28">
                                     <div class="w-6 sm:w-7 h-5 rounded-t-md border border-dashed border-slate-300 bg-slate-50/70"></div>
                                 </div>
@@ -877,8 +881,8 @@
                         const capCls = periodKey === 'am' ? 'bg-sky-100 border-sky-400' : 'bg-indigo-100 border-indigo-400';
 
                         return `
-                        <button type="button" onclick="selectSiSlot(${idx}, '${periodKey}')" onmouseenter="selectSiSlot(${idx}, '${periodKey}')"
-                                class="group flex-1 flex flex-col items-center justify-end h-full cursor-pointer rounded-xl px-0.5 pt-2 hover:bg-slate-50 focus:outline-none transition relative">
+                        <button type="button" id="siBar_${periodKey}_${idx}" onclick="selectSiSlot(${idx}, '${periodKey}')"
+                                class="si-bar-btn group flex-1 flex flex-col items-center justify-end h-full cursor-pointer rounded-xl px-0.5 pt-2 pb-1 hover:bg-slate-100/80 focus:outline-none transition relative">
                             <div class="hidden sm:group-hover:flex flex-col items-center absolute -top-11 z-20 bg-slate-900 text-white text-[10px] px-2 py-1 rounded-lg whitespace-nowrap shadow-md pointer-events-none">
                                 <span class="font-bold">${sl.name} (${p.time})</span>
                                 <span class="text-slate-200">실제 ${totalCnt}건 · 실인원 ${uniqCnt}명</span>
@@ -997,6 +1001,13 @@
         }
 
         function selectSiSlot(idx, focusPeriod = '') {
+            document.querySelectorAll('.si-bar-btn').forEach(btn => {
+                btn.classList.remove('ring-2', 'ring-indigo-500', 'bg-indigo-50/70');
+            });
+            if (focusPeriod) {
+                const activeBtn = document.getElementById(`siBar_${focusPeriod}_${idx}`);
+                if (activeBtn) activeBtn.classList.add('ring-2', 'ring-indigo-500', 'bg-indigo-50/70');
+            }
             const slots = window._todaySiSlots || [];
             const sl = slots[idx];
             const box = document.getElementById('siSlotDetail');

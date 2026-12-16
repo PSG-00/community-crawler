@@ -725,6 +725,78 @@ def api_member_si(days: int = Query(7, ge=1, le=14)):
     }
 
 
+@app.get("/api/member-si/participants")
+def api_member_si_participants(
+    slot_key: str = Query(...),
+    date: Optional[str] = Query(None),
+):
+    """특정 멤버시/데뷔시 날짜의 참여자 목록 및 참여 횟수 조회"""
+    slot = next((s for s in MEMBER_SI_SLOTS if s["key"] == slot_key), None)
+    if not slot:
+        raise HTTPException(status_code=400, detail="유효하지 않은 slot_key입니다.")
+
+    now_kst = datetime.now(KST).replace(tzinfo=None)
+    if date:
+        try:
+            target_date = datetime.strptime(date, "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="날짜 형식이 올바르지 않습니다. (YYYY-MM-DD)")
+    else:
+        target_date = now_kst.date()
+
+    start_dt = datetime.combine(target_date, datetime.min.time())
+    end_dt = start_dt + timedelta(days=1)
+    am_h, am_m = slot["am"]
+    pm_h, pm_m = slot["pm"]
+
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT
+                    COALESCE(NULLIF(author_code, ''), '') AS acode,
+                    COALESCE((ARRAY_AGG(nickname ORDER BY created_at DESC, post_id DESC))[1], 'ㅇㅇ') AS nick,
+                    COUNT(*) AS total_cnt,
+                    COUNT(*) FILTER (WHERE EXTRACT(HOUR FROM created_at)::int = %s) AS am_cnt,
+                    COUNT(*) FILTER (WHERE EXTRACT(HOUR FROM created_at)::int = %s) AS pm_cnt
+                FROM dc_posts
+                WHERE is_deleted = FALSE
+                  AND created_at >= %s
+                  AND created_at < %s
+                  AND title ~ '(시|ㅅ\\s*ㅣ)'
+                  AND (
+                      (EXTRACT(HOUR FROM created_at)::int = %s AND EXTRACT(MINUTE FROM created_at)::int = %s) OR
+                      (EXTRACT(HOUR FROM created_at)::int = %s AND EXTRACT(MINUTE FROM created_at)::int = %s)
+                  )
+                GROUP BY COALESCE(NULLIF(author_code, ''), ''),
+                         CASE WHEN COALESCE(NULLIF(author_code, ''), '') = '' THEN nickname ELSE '' END
+                ORDER BY total_cnt DESC, nick ASC
+            """, (am_h, pm_h, start_dt, end_dt, am_h, am_m, pm_h, pm_m))
+            rows = cur.fetchall()
+
+    participants = []
+    for acode, nick, total_cnt, am_cnt, pm_cnt in rows:
+        is_ip = (not acode) or bool(re.match(r"^\d+\.\d+", acode))
+        participants.append({
+            "author_code": acode,
+            "nickname": nick or "ㅇㅇ",
+            "is_ip": is_ip,
+            "total_count": total_cnt,
+            "am_count": am_cnt,
+            "pm_count": pm_cnt,
+        })
+
+    return {
+        "slot_key": slot["key"],
+        "slot_name": slot["name"],
+        "date": target_date.strftime("%Y-%m-%d"),
+        "am_time": f"{am_h:02d}:{am_m:02d}",
+        "pm_time": f"{pm_h:02d}:{pm_m:02d}",
+        "total_posts": sum(p["total_count"] for p in participants),
+        "unique_authors": len(participants),
+        "participants": participants,
+    }
+
+
 _ARCHIVE_STATS_CACHE = {}
 
 
@@ -1555,6 +1627,46 @@ def admin_author_profile(request: Request, author_code: str):
                 })
 
             cur.execute("""
+                SELECT
+                    EXTRACT(HOUR FROM created_at)::int AS hh,
+                    EXTRACT(MINUTE FROM created_at)::int AS mm,
+                    COUNT(*)
+                FROM dc_posts
+                WHERE gallery_id = 'rescene1'
+                  AND author_code = %s
+                  AND is_deleted = FALSE
+                  AND created_at >= %s
+                  AND title ~ '(시|ㅅ\\s*ㅣ)'
+                  AND (
+                      (EXTRACT(HOUR FROM created_at) IN (3, 15) AND EXTRACT(MINUTE FROM created_at) = 26) OR
+                      (EXTRACT(HOUR FROM created_at) IN (5, 17) AND EXTRACT(MINUTE FROM created_at) = 25) OR
+                      (EXTRACT(HOUR FROM created_at) IN (8, 20) AND EXTRACT(MINUTE FROM created_at) = 19) OR
+                      (EXTRACT(HOUR FROM created_at) IN (10, 22) AND EXTRACT(MINUTE FROM created_at) = 11) OR
+                      (EXTRACT(HOUR FROM created_at) IN (11, 23) AND EXTRACT(MINUTE FROM created_at) IN (27, 29))
+                  )
+                GROUP BY 1, 2
+            """, (acode, today_start))
+            si_today_map = {(r[0], r[1]): r[2] for r in cur.fetchall()}
+
+            today_member_si = []
+            for sl in MEMBER_SI_SLOTS:
+                am_h, am_m = sl["am"]
+                pm_h, pm_m = sl["pm"]
+                am_cnt = si_today_map.get((am_h, am_m), 0)
+                pm_cnt = si_today_map.get((pm_h, pm_m), 0)
+                am_dt = datetime.combine(now_naive.date(), datetime.min.time()).replace(hour=am_h, minute=am_m)
+                pm_dt = datetime.combine(now_naive.date(), datetime.min.time()).replace(hour=pm_h, minute=pm_m)
+                today_member_si.append({
+                    "key": sl["key"],
+                    "name": sl["name"],
+                    "am_count": am_cnt,
+                    "pm_count": pm_cnt,
+                    "am_future": am_dt > now_naive,
+                    "pm_future": pm_dt > now_naive,
+                    "checked": (am_cnt + pm_cnt) > 0,
+                })
+
+            cur.execute("""
                 SELECT post_id, title, nickname, created_at
                 FROM dc_posts
                 WHERE gallery_id = 'rescene1' AND author_code = %s AND is_deleted = FALSE
@@ -1674,6 +1786,7 @@ def admin_author_profile(request: Request, author_code: str):
         "today_posts": today_posts or 0,
         "yesterday_posts": yesterday_posts or 0,
         "daily_counts": daily_counts,
+        "today_member_si": today_member_si,
         "nicknames": nicknames,
         "recent_posts": recent_posts,
     }

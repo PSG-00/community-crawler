@@ -1768,6 +1768,26 @@
                     </div>
 
                     <div class="space-y-1.5 mb-3">
+                        <div class="text-xs font-bold text-slate-700">⏰ 오늘 멤버시 · 데뷔시 출석</div>
+                        <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                            ${(p.today_member_si || []).map(sl => {
+                                const bothFuture = sl.am_future && sl.pm_future;
+                                const boxCls = sl.checked
+                                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                    : (bothFuture ? 'bg-slate-50 border-dashed border-slate-200 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-500');
+                                const statusTxt = sl.checked
+                                    ? `오전 ${sl.am_count} · 오후 ${sl.pm_count}`
+                                    : (bothFuture ? '예정' : '미참여');
+                                return `
+                                <div class="rounded-lg border px-2 py-1.5 text-center ${boxCls}">
+                                    <div class="text-[11px] font-bold truncate">${sl.checked ? '✅ ' : ''}${escapeHtml(sl.name)}</div>
+                                    <div class="text-[10px] font-mono mt-0.5">${statusTxt}</div>
+                                </div>`;
+                            }).join('')}
+                        </div>
+                    </div>
+
+                    <div class="space-y-1.5 mb-3">
                         <div class="text-xs font-bold text-slate-700">📌 최초 작성 글</div>
                         <div class="bg-amber-50/70 border border-amber-200 rounded-xl px-3 py-2 text-xs flex items-center justify-between gap-2">
                             <span class="font-semibold text-slate-800 truncate">${p.first_post_title ? escapeHtml(p.first_post_title) : '<span class="text-slate-400 italic">(제목 기록 없음)</span>'}</span>

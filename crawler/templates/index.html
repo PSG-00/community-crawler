@@ -536,14 +536,21 @@
     <!-- 멤버시/데뷔시 참여자 활동맵 모달 -->
     <div id="siParticipantsModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4" onclick="if (event.target === this) closeSiParticipants()">
         <div class="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
-            <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2 bg-slate-50/70">
-                <div class="min-w-0">
-                    <h3 id="siPartTitle" class="text-sm sm:text-base font-extrabold text-slate-900 truncate">참여 고닉 현황</h3>
-                    <p id="siPartSub" class="text-[11px] text-slate-500 font-mono mt-0.5"></p>
+            <div class="px-4 py-3 border-b border-slate-200 bg-slate-50/70 space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <h3 id="siPartTitle" class="text-sm sm:text-base font-extrabold text-slate-900 truncate">참여 고닉 현황</h3>
+                        <p id="siPartSub" class="text-[11px] text-slate-500 font-mono mt-0.5"></p>
+                    </div>
+                    <button type="button" onclick="closeSiParticipants()" class="text-slate-400 hover:text-slate-700 p-1.5 cursor-pointer">
+                        <i class="fa-solid fa-xmark text-lg"></i>
+                    </button>
                 </div>
-                <button type="button" onclick="closeSiParticipants()" class="text-slate-400 hover:text-slate-700 p-1.5 cursor-pointer">
-                    <i class="fa-solid fa-xmark text-lg"></i>
-                </button>
+                <div class="flex items-center gap-1.5">
+                    <button type="button" onclick="setSiPartPeriod('all')" id="siPartTab_all" class="si-part-tab px-2.5 py-1 text-xs rounded-lg font-bold bg-indigo-600 text-white cursor-pointer transition">전체</button>
+                    <button type="button" onclick="setSiPartPeriod('am')" id="siPartTab_am" class="si-part-tab px-2.5 py-1 text-xs rounded-lg font-semibold bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer transition">🌅 오전</button>
+                    <button type="button" onclick="setSiPartPeriod('pm')" id="siPartTab_pm" class="si-part-tab px-2.5 py-1 text-xs rounded-lg font-semibold bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer transition">🌙 오후</button>
+                </div>
             </div>
             <div id="siPartBody" class="p-4 overflow-y-auto flex-1">
                 <div class="py-10 text-center text-slate-400 text-sm">불러오는 중...</div>
@@ -1014,10 +1021,10 @@
                 <div class="flex flex-wrap items-center gap-1.5">
                     ${fmt(sl.am, '오전')}
                     ${fmt(sl.pm, '오후')}
-                    <button type="button" onclick="openSiParticipants('${sl.key}', '${sl.name}')"
+                    <button type="button" onclick="openSiParticipants('${sl.key}', '${sl.name}', '', '${focusPeriod || 'all'}')"
                             class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer transition">
                         <i class="fa-solid fa-users text-[10px]"></i>
-                        <span>참여 고닉 보기</span>
+                        <span>${focusPeriod === 'am' ? '오전 참여 고닉' : (focusPeriod === 'pm' ? '오후 참여 고닉' : '참여 고닉 보기')}</span>
                     </button>
                 </div>`;
         }
@@ -1026,12 +1033,93 @@
             return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         }
 
-        async function openSiParticipants(slotKey, slotName, dateStr = '') {
+        let _siPartData = null;
+        let _siPartPeriod = 'all';
+
+        function setSiPartPeriod(period) {
+            _siPartPeriod = period || 'all';
+            ['all', 'am', 'pm'].forEach(k => {
+                const btn = document.getElementById(`siPartTab_${k}`);
+                if (!btn) return;
+                btn.className = (k === _siPartPeriod)
+                    ? "si-part-tab px-2.5 py-1 text-xs rounded-lg font-bold bg-indigo-600 text-white cursor-pointer transition"
+                    : "si-part-tab px-2.5 py-1 text-xs rounded-lg font-semibold bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer transition";
+            });
+            renderSiParticipants();
+        }
+
+        function renderSiParticipants() {
+            const subEl = document.getElementById('siPartSub');
+            const body = document.getElementById('siPartBody');
+            if (!_siPartData || !body) return;
+
+            const rawList = _siPartData.participants || [];
+            let filtered = rawList;
+            if (_siPartPeriod === 'am') {
+                filtered = rawList.filter(p => (p.am_count || 0) > 0).sort((a, b) => (b.am_count - a.am_count) || a.nickname.localeCompare(b.nickname));
+            } else if (_siPartPeriod === 'pm') {
+                filtered = rawList.filter(p => (p.pm_count || 0) > 0).sort((a, b) => (b.pm_count - a.pm_count) || a.nickname.localeCompare(b.nickname));
+            }
+
+            const totalCnt = filtered.reduce((acc, p) => acc + (_siPartPeriod === 'am' ? p.am_count : (_siPartPeriod === 'pm' ? p.pm_count : p.total_count)), 0);
+            if (subEl) {
+                const timeInfo = _siPartPeriod === 'am'
+                    ? `오전 ${_siPartData.am_time}`
+                    : (_siPartPeriod === 'pm' ? `오후 ${_siPartData.pm_time}` : `오전 ${_siPartData.am_time} / 오후 ${_siPartData.pm_time}`);
+                subEl.innerText = `${_siPartData.date} · ${timeInfo} · 총 ${totalCnt}건 (${filtered.length}명)`;
+            }
+
+            if (filtered.length === 0) {
+                body.innerHTML = `<div class="py-10 text-center text-slate-400 text-sm">해당 시간대에 참여한 글이 없습니다.</div>`;
+                return;
+            }
+
+            const cards = filtered.map(p => {
+                const cnt = _siPartPeriod === 'am' ? p.am_count : (_siPartPeriod === 'pm' ? p.pm_count : p.total_count);
+                const badgeCls = cnt >= 3
+                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                    : 'bg-indigo-50 text-indigo-700 border-indigo-200';
+                const cardLink = p.author_code
+                    ? `/?q=${encodeURIComponent(p.author_code)}&target=code`
+                    : `/?q=${encodeURIComponent(p.nickname)}&target=nickname`;
+                const subDetail = _siPartPeriod === 'all'
+                    ? `${p.author_code ? `(${escHtml(p.author_code)})` : '(유동)'} · 오전 ${p.am_count} · 오후 ${p.pm_count}`
+                    : `${p.author_code ? `(${escHtml(p.author_code)})` : '(유동)'}`;
+                return `
+                <a href="${cardLink}" target="_blank"
+                   class="rounded-xl border border-slate-200 bg-white hover:border-indigo-400 hover:shadow-xs p-2.5 flex items-center justify-between gap-2 transition">
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-1.5">
+                            <span class="w-2 h-2 rounded-full ${p.is_ip ? 'bg-slate-400' : 'bg-emerald-500'} shrink-0"></span>
+                            <span class="font-bold text-xs sm:text-sm text-slate-900 truncate">${escHtml(p.nickname)}</span>
+                        </div>
+                        <div class="font-mono text-[11px] text-slate-500 truncate mt-0.5">${subDetail}</div>
+                    </div>
+                    <span class="shrink-0 text-[11px] font-mono font-bold px-2 py-0.5 rounded-md border ${badgeCls}">
+                        ${cnt}회
+                    </span>
+                </a>`;
+            }).join('');
+
+            body.innerHTML = `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${cards}</div>`;
+        }
+
+        async function openSiParticipants(slotKey, slotName, dateStr = '', initialPeriod = 'all') {
             const modal = document.getElementById('siParticipantsModal');
             const titleEl = document.getElementById('siPartTitle');
             const subEl = document.getElementById('siPartSub');
             const body = document.getElementById('siPartBody');
             if (!modal || !body) return;
+
+            _siPartData = null;
+            _siPartPeriod = initialPeriod || 'all';
+            ['all', 'am', 'pm'].forEach(k => {
+                const btn = document.getElementById(`siPartTab_${k}`);
+                if (!btn) return;
+                btn.className = (k === _siPartPeriod)
+                    ? "si-part-tab px-2.5 py-1 text-xs rounded-lg font-bold bg-indigo-600 text-white cursor-pointer transition"
+                    : "si-part-tab px-2.5 py-1 text-xs rounded-lg font-semibold bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer transition";
+            });
 
             if (titleEl) titleEl.innerText = `${slotName} 참여 고닉 현황`;
             if (subEl) subEl.innerText = dateStr || '오늘';
@@ -1043,44 +1131,8 @@
                 if (dateStr) qs.set('date', dateStr);
                 const resp = await fetch(`/api/member-si/participants?${qs.toString()}`);
                 if (!resp.ok) throw new Error('Failed');
-                const data = await resp.json();
-
-                if (subEl) {
-                    subEl.innerText = `${data.date} · 오전 ${data.am_time} / 오후 ${data.pm_time} · 총 ${data.total_posts}건 (${data.unique_authors}명)`;
-                }
-
-                const list = data.participants || [];
-                if (list.length === 0) {
-                    body.innerHTML = `<div class="py-10 text-center text-slate-400 text-sm">아직 참여한 글이 없습니다.</div>`;
-                    return;
-                }
-
-                const cards = list.map(p => {
-                    const badgeCls = p.total_count >= 3
-                        ? 'bg-amber-50 text-amber-800 border-amber-200'
-                        : 'bg-indigo-50 text-indigo-700 border-indigo-200';
-                    const cardLink = p.author_code
-                        ? `/?q=${encodeURIComponent(p.author_code)}&target=code`
-                        : `/?q=${encodeURIComponent(p.nickname)}&target=nickname`;
-                    return `
-                    <a href="${cardLink}" target="_blank"
-                       class="rounded-xl border border-slate-200 bg-white hover:border-indigo-400 hover:shadow-xs p-2.5 flex items-center justify-between gap-2 transition">
-                        <div class="min-w-0">
-                            <div class="flex items-center gap-1.5">
-                                <span class="w-2 h-2 rounded-full ${p.is_ip ? 'bg-slate-400' : 'bg-emerald-500'} shrink-0"></span>
-                                <span class="font-bold text-xs sm:text-sm text-slate-900 truncate">${escHtml(p.nickname)}</span>
-                            </div>
-                            <div class="font-mono text-[11px] text-slate-500 truncate mt-0.5">
-                                ${p.author_code ? `(${escHtml(p.author_code)})` : '(유동)'} · 오전 ${p.am_count} · 오후 ${p.pm_count}
-                            </div>
-                        </div>
-                        <span class="shrink-0 text-[11px] font-mono font-bold px-2 py-0.5 rounded-md border ${badgeCls}">
-                            ${p.total_count}회
-                        </span>
-                    </a>`;
-                }).join('');
-
-                body.innerHTML = `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${cards}</div>`;
+                _siPartData = await resp.json();
+                renderSiParticipants();
             } catch (err) {
                 console.error(err);
                 body.innerHTML = `<div class="py-10 text-center text-rose-500 text-sm">참여자 목록을 불러오지 못했습니다.</div>`;

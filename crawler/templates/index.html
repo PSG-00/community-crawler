@@ -825,12 +825,73 @@
                         </div>
                         <div class="bg-slate-50/70 border border-slate-200/80 rounded-xl p-3">
                             <div class="flex items-center justify-between text-[11px] text-slate-500 mb-2">
-                                <span class="font-bold text-slate-700">💓 최근 1시간 5분 단위 맥박</span>
+                                <span class="font-bold text-slate-700">💓 5분 단위 맥박 그래프 (최근 1시간)</span>
                                 <span class="font-mono">이 시간대 평균 ${(lp.avg_hour_posts || 0).toLocaleString()}건/h</span>
                             </div>
                             <div class="h-24 pt-3 flex items-end gap-1 border-b border-slate-200">${pulseBarsHtml}</div>
                         </div>
                     </div>
+                </div>`;
+
+                const tHourly = data.today_hourly || [];
+                const yHourly = data.yesterday_hourly || [];
+                const curHr = typeof data.current_hour === 'number' ? data.current_hour : 23;
+                const maxComp = Math.max(1, ...tHourly, ...yHourly);
+                const tCum = tHourly.slice(0, curHr + 1).reduce((a, b) => a + b, 0);
+                const yCum = yHourly.slice(0, curHr + 1).reduce((a, b) => a + b, 0);
+                const cumDiff = tCum - yCum;
+                const cumDiffBadge = cumDiff >= 0
+                    ? `<span class="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-mono">동시간대 +${cumDiff.toLocaleString()}건</span>`
+                    : `<span class="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full font-mono">동시간대 ${cumDiff.toLocaleString()}건</span>`;
+
+                const CW = 720, CH = 155, cpX = 16, cpY = 16;
+                const cPlotW = CW - cpX * 2, cPlotH = CH - cpY * 2;
+                const ptX = h => Number((cpX + (h / 23) * cPlotW).toFixed(1));
+                const ptY = v => Number((cpY + cPlotH - ((v / maxComp) * cPlotH)).toFixed(1));
+
+                const yPts = Array.from({ length: 24 }, (_, h) => `${ptX(h)},${ptY(yHourly[h] || 0)}`).join(' ');
+                const tPts = Array.from({ length: curHr + 1 }, (_, h) => `${ptX(h)},${ptY(tHourly[h] || 0)}`).join(' ');
+                const compDots = Array.from({ length: 24 }, (_, h) => {
+                    const yv = yHourly[h] || 0;
+                    const tv = tHourly[h] || 0;
+                    const x = ptX(h);
+                    const isCur = h === curHr;
+                    return `
+                    <g>
+                        <circle cx="${x}" cy="${ptY(yv)}" r="2.6" fill="#94a3b8" />
+                        ${h <= curHr ? `<circle cx="${x}" cy="${ptY(tv)}" r="${isCur ? 4.5 : 3}" fill="${isCur ? '#10b981' : '#4f46e5'}" stroke="#ffffff" stroke-width="1.5" />` : ''}
+                        <circle cx="${x}" cy="${CH / 2}" r="14" fill="transparent" class="cursor-pointer"
+                            onmouseenter="showCompHourInfo(${h}, ${tv}, ${yv}, ${h <= curHr})"
+                            ontouchstart="showCompHourInfo(${h}, ${tv}, ${yv}, ${h <= curHr})" />
+                    </g>`;
+                }).join('');
+
+                const compXLabels = [0, 4, 8, 12, 16, 20, 23].map(h => `<span>${String(h).padStart(2, '0')}시</span>`).join('');
+                const todayVsYesterdayHtml = `
+                <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <div class="text-xs sm:text-sm font-extrabold text-slate-900">📈 오늘 vs 어제 시간대별 추이 (00~23시)</div>
+                            ${cumDiffBadge}
+                        </div>
+                        <div class="flex items-center gap-3 text-[11px] text-slate-500">
+                            <span class="inline-flex items-center gap-1"><span class="w-3 h-0.5 bg-indigo-600 inline-block"></span>오늘</span>
+                            <span class="inline-flex items-center gap-1"><span class="w-3 h-0.5 border-t-2 border-dashed border-slate-400 inline-block"></span>어제</span>
+                        </div>
+                    </div>
+                    <div id="compHourInfo" class="text-[11px] font-mono text-slate-500 mb-1.5 h-5 flex items-center justify-between">
+                        <span>시간대에 마우스를 올리거나 터치하면 오늘/어제 건수를 비교합니다.</span>
+                        <span class="text-slate-400">최고 ${maxComp.toLocaleString()}건/h</span>
+                    </div>
+                    <svg viewBox="0 0 ${CW} ${CH}" class="w-full h-36 sm:h-40 overflow-visible">
+                        <line x1="${cpX}" y1="${cpY}" x2="${CW - cpX}" y2="${cpY}" stroke="#e2e8f0" stroke-dasharray="3 3" />
+                        <line x1="${cpX}" y1="${cpY + cPlotH / 2}" x2="${CW - cpX}" y2="${cpY + cPlotH / 2}" stroke="#e2e8f0" stroke-dasharray="3 3" />
+                        <line x1="${cpX}" y1="${cpY + cPlotH}" x2="${CW - cpX}" y2="${cpY + cPlotH}" stroke="#cbd5e1" />
+                        <polyline fill="none" stroke="#94a3b8" stroke-width="2" stroke-dasharray="4 3" points="${yPts}" />
+                        <polyline fill="none" stroke="#4f46e5" stroke-width="2.5" stroke-linejoin="round" points="${tPts}" />
+                        ${compDots}
+                    </svg>
+                    <div class="flex justify-between text-[10px] font-mono text-slate-400 px-1 mt-1">${compXLabels}</div>
                 </div>`;
 
                 let chartBodyHtml = '';
@@ -1067,13 +1128,27 @@
                     </div>`;
                 })();
 
-                container.innerHTML = summaryHtml + liveHtml + chartHtml + extraStatsHtml + siSectionHtml;
+                container.innerHTML = summaryHtml + liveHtml + todayVsYesterdayHtml + chartHtml + extraStatsHtml + siSectionHtml;
             } catch (err) {
                 console.error("통계 로드 실패:", err);
                 container.innerHTML = `<div class="bg-white rounded-2xl border border-rose-200 p-8 text-center text-rose-500 text-sm">통계 데이터를 불러오지 못했습니다.</div>`;
             } finally {
                 if (icon) icon.classList.remove('fa-spin');
             }
+        }
+
+        function showCompHourInfo(h, tv, yv, hasToday) {
+            const box = document.getElementById('compHourInfo');
+            if (!box) return;
+            const hh = String(h).padStart(2, '0');
+            if (!hasToday) {
+                box.innerHTML = `<span class="text-slate-600 font-bold">${hh}시 · 어제 ${yv.toLocaleString()}건 <span class="text-slate-400 font-normal">(오늘은 아직 도래 전)</span></span>`;
+                return;
+            }
+            const d = tv - yv;
+            const dStr = d >= 0 ? `+${d.toLocaleString()}` : `${d.toLocaleString()}`;
+            const dCls = d >= 0 ? 'text-emerald-700' : 'text-rose-600';
+            box.innerHTML = `<span class="text-indigo-700 font-bold">${hh}시 · 오늘 ${tv.toLocaleString()}건 <span class="text-slate-500 font-normal">vs 어제 ${yv.toLocaleString()}건</span></span><span class="${dCls} font-bold">${dStr}건</span>`;
         }
 
         function showDailyDotInfo(label, count, uniq) {

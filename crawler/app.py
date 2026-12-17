@@ -874,6 +874,21 @@ def api_archive_stats(days: int = Query(30, ge=7, le=90), refresh: int = Query(0
             """, (now_kst, dt_60m))
             pulse_map = {r[0]: (r[1], r[2]) for r in cur.fetchall()}
 
+            yest_start = datetime.combine(today_date - timedelta(days=1), datetime.min.time())
+            today_start = datetime.combine(today_date, datetime.min.time())
+            cur.execute("""
+                SELECT
+                    EXTRACT(HOUR FROM created_at)::int AS hh,
+                    COUNT(*) FILTER (WHERE created_at >= %s) AS today_cnt,
+                    COUNT(*) FILTER (WHERE created_at < %s) AS yest_cnt
+                FROM dc_posts
+                WHERE gallery_id = 'rescene1'
+                  AND is_deleted = FALSE
+                  AND created_at >= %s
+                GROUP BY 1
+            """, (today_start, today_start, yest_start))
+            comp_map = {r[0]: (r[1], r[2]) for r in cur.fetchall()}
+
     day_map = {r[0]: (r[1], r[2]) for r in day_rows}
     daily = []
     weekday_sums = {w: [0, 0] for w in weekdays}
@@ -928,10 +943,13 @@ def api_archive_stats(days: int = Query(30, ge=7, le=90), refresh: int = Query(0
 
     avg_this_hour = hour_map.get(now_kst.hour, 0) / max(days, 1)
     heat_ratio = round((p60 or 0) / avg_this_hour, 2) if avg_this_hour >= 1 else 1.0
+    today_hourly = [comp_map.get(h, (0, 0))[0] for h in range(24)]
+    yesterday_hourly = [comp_map.get(h, (0, 0))[1] for h in range(24)]
 
     payload = {
         "days": days,
         "updated_at": now_kst.strftime("%m/%d %H:%M"),
+        "current_hour": now_kst.hour,
         "summary": {
             "today_count": today_count,
             "yesterday_count": yesterday_count,
@@ -954,6 +972,8 @@ def api_archive_stats(days: int = Query(30, ge=7, le=90), refresh: int = Query(0
             "pulse": pulse,
         },
         "daily": daily,
+        "today_hourly": today_hourly,
+        "yesterday_hourly": yesterday_hourly,
         "hourly": hourly,
         "weekday_avg": weekday_avg,
         "today_member_si": {

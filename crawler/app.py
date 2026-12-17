@@ -1473,15 +1473,29 @@ async def admin_delete_topic(request: Request):
 
 
 @app.get("/api/admin/top-authors")
-def admin_top_authors(request: Request, days: int = Query(0, ge=0, le=90)):
+def admin_top_authors(
+    request: Request,
+    days: int = Query(0, ge=0, le=90),
+    period: Optional[str] = Query(None),
+):
     if not verify_admin(request):
         raise HTTPException(status_code=401, detail="관리자 인증이 필요합니다.")
 
     where_clause = "gallery_id = 'rescene1' AND author_code IS NOT NULL AND author_code != ''"
     params = []
-    if days > 0:
-        where_clause += " AND created_at >= NOW() - (%s * INTERVAL '1 day')"
-        params.append(days)
+    now_kst = datetime.now(KST).replace(tzinfo=None)
+    today_start = datetime.combine(now_kst.date(), datetime.min.time())
+    yesterday_start = today_start - timedelta(days=1)
+
+    if period == "today":
+        where_clause += " AND created_at >= %s"
+        params.append(today_start)
+    elif period == "yesterday":
+        where_clause += " AND created_at >= %s AND created_at < %s"
+        params.extend([yesterday_start, today_start])
+    elif days > 0:
+        where_clause += " AND created_at >= %s - (%s * INTERVAL '1 day')"
+        params.extend([now_kst, days])
 
     with get_db() as conn:
         with conn.cursor() as cur:

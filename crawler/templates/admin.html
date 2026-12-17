@@ -243,7 +243,15 @@
                             class="author-days-btn px-2.5 py-1 text-xs rounded-lg font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer transition whitespace-nowrap">
                         24시간
                     </button>
-                    <button type="button" onclick="loadTopAuthors(currentAuthorDays)" title="새로고침"
+                    <button type="button" onclick="setAuthorDays(0, 'today')" id="authorDaysToday"
+                            class="author-days-btn px-2.5 py-1 text-xs rounded-lg font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer transition whitespace-nowrap">
+                        오늘
+                    </button>
+                    <button type="button" onclick="setAuthorDays(0, 'yesterday')" id="authorDaysYesterday"
+                            class="author-days-btn px-2.5 py-1 text-xs rounded-lg font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer transition whitespace-nowrap">
+                        어제
+                    </button>
+                    <button type="button" onclick="loadTopAuthors(currentAuthorDays, currentAuthorPeriod)" title="새로고침"
                             class="p-1.5 px-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 border border-slate-200 rounded-lg text-xs transition cursor-pointer">
                         <i class="fa-solid fa-rotate-right"></i>
                     </button>
@@ -682,14 +690,19 @@
             }
         }
 
-        async function loadTopAuthors(days = 0) {
+        let currentAuthorPeriod = '';
+
+        async function loadTopAuthors(days = 0, period = '') {
             currentAuthorDays = days;
+            currentAuthorPeriod = period || '';
             const container = document.getElementById('authorsList');
             if (!container) return;
             container.innerHTML = `<div class="text-center py-10 text-slate-400 text-sm"><i class="fa-solid fa-spinner fa-spin mr-1.5 text-indigo-500"></i>식별코드 작성 순위를 집계하는 중입니다...</div>`;
 
             try {
-                const res = await fetch(`/api/admin/top-authors?days=${days}`);
+                const qs = new URLSearchParams({ days: days });
+                if (currentAuthorPeriod) qs.set('period', currentAuthorPeriod);
+                const res = await fetch(`/api/admin/top-authors?${qs.toString()}`);
                 if (!res.ok) throw new Error('Failed');
                 const data = await res.json();
                 topAuthors = data.top_authors || [];
@@ -699,16 +712,20 @@
             }
         }
 
-        function setAuthorDays(days) {
+        function setAuthorDays(days, period = '') {
             currentAuthorDays = days;
+            currentAuthorPeriod = period || '';
             document.querySelectorAll('.author-days-btn').forEach(btn => {
-                btn.className = "author-days-btn px-2.5 py-1 text-xs rounded-lg font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer transition";
+                btn.className = "author-days-btn px-2.5 py-1 text-xs rounded-lg font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer transition whitespace-nowrap";
             });
-            const activeBtn = document.getElementById(`authorDays${days}`);
+            const btnId = period === 'today'
+                ? 'authorDaysToday'
+                : (period === 'yesterday' ? 'authorDaysYesterday' : `authorDays${days}`);
+            const activeBtn = document.getElementById(btnId);
             if (activeBtn) {
-                activeBtn.className = "author-days-btn px-2.5 py-1 text-xs rounded-lg font-bold bg-slate-800 text-white cursor-pointer transition";
+                activeBtn.className = "author-days-btn px-2.5 py-1 text-xs rounded-lg font-bold bg-slate-800 text-white cursor-pointer transition whitespace-nowrap";
             }
-            loadTopAuthors(days);
+            loadTopAuthors(days, currentAuthorPeriod);
         }
 
         function renderAuthors(authors) {

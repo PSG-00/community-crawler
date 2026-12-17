@@ -843,6 +843,37 @@ def api_archive_stats(days: int = Query(30, ge=7, le=90), refresh: int = Query(0
             """, (start_dt,))
             hour_map = {r[0]: r[1] for r in cur.fetchall()}
 
+            dt_60m = now_kst - timedelta(minutes=60)
+            dt_30m = now_kst - timedelta(minutes=30)
+            dt_10m = now_kst - timedelta(minutes=10)
+            cur.execute("""
+                SELECT
+                    COUNT(DISTINCT COALESCE(NULLIF(author_code, ''), nickname)) FILTER (WHERE created_at >= %s) AS u10,
+                    COUNT(*) FILTER (WHERE created_at >= %s) AS p10,
+                    COUNT(DISTINCT COALESCE(NULLIF(author_code, ''), nickname)) FILTER (WHERE created_at >= %s) AS u30,
+                    COUNT(*) FILTER (WHERE created_at >= %s) AS p30,
+                    COUNT(DISTINCT COALESCE(NULLIF(author_code, ''), nickname)) AS u60,
+                    COUNT(*) AS p60
+                FROM dc_posts
+                WHERE gallery_id = 'rescene1'
+                  AND is_deleted = FALSE
+                  AND created_at >= %s
+            """, (dt_10m, dt_10m, dt_30m, dt_30m, dt_60m))
+            u10, p10, u30, p30, u60, p60 = cur.fetchone()
+
+            cur.execute("""
+                SELECT
+                    LEAST(11, GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (%s - created_at)) / 300)::int)) AS b,
+                    COUNT(*) AS cnt,
+                    COUNT(DISTINCT COALESCE(NULLIF(author_code, ''), nickname)) AS uniq
+                FROM dc_posts
+                WHERE gallery_id = 'rescene1'
+                  AND is_deleted = FALSE
+                  AND created_at >= %s
+                GROUP BY 1
+            """, (now_kst, dt_60m))
+            pulse_map = {r[0]: (r[1], r[2]) for r in cur.fetchall()}
+
     day_map = {r[0]: (r[1], r[2]) for r in day_rows}
     daily = []
     weekday_sums = {w: [0, 0] for w in weekdays}
@@ -882,6 +913,22 @@ def api_archive_stats(days: int = Query(30, ge=7, le=90), refresh: int = Query(0
     today_si_resp = api_member_si(days=1)
     today_si_day = today_si_resp["daily"][0] if today_si_resp.get("daily") else {"day_si_total": 0, "slots": []}
 
+    # 최근 1시간 5분 단위 맥박 (왼쪽: 60분 전 -> 오른쪽: 지금)
+    pulse = []
+    for b in range(11, -1, -1):
+        cnt, uniq = pulse_map.get(b, (0, 0))
+        mins_ago = (b + 1) * 5
+        label = "지금" if b == 0 else f"-{b * 5}m"
+        pulse.append({
+            "label": label,
+            "range_label": f"최근 {mins_ago}분" if b == 0 else f"{mins_ago}~{b*5}분 전",
+            "posts": cnt,
+            "authors": uniq,
+        })
+
+    avg_this_hour = hour_map.get(now_kst.hour, 0) / max(days, 1)
+    heat_ratio = round((p60 or 0) / avg_this_hour, 2) if avg_this_hour >= 1 else 1.0
+
     payload = {
         "days": days,
         "updated_at": now_kst.strftime("%m/%d %H:%M"),
@@ -892,6 +939,19 @@ def api_archive_stats(days: int = Query(30, ge=7, le=90), refresh: int = Query(0
             "total_period_count": total_period,
             "max_day": max_day,
             "peak_hour": peak_hour,
+        },
+        "live_presence": {
+            "u10": u10 or 0,
+            "p10": p10 or 0,
+            "u30": u30 or 0,
+            "p30": p30 or 0,
+            "u60": u60 or 0,
+            "p60": p60 or 0,
+            "heat_ratio": heat_ratio,
+            "avg_hour_posts": round(avg_this_hour),
+            "search_1h_start": dt_60m.strftime("%Y-%m-%dT%H:%M"),
+            "search_1h_end": now_kst.strftime("%Y-%m-%dT%H:%M"),
+            "pulse": pulse,
         },
         "daily": daily,
         "hourly": hourly,

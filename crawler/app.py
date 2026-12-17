@@ -941,10 +941,11 @@ def api_archive_stats(days: int = Query(30, ge=7, le=90), refresh: int = Query(0
             "authors": uniq,
         })
 
-    avg_this_hour = hour_map.get(now_kst.hour, 0) / max(days, 1)
-    heat_ratio = round((p60 or 0) / avg_this_hour, 2) if avg_this_hour >= 1 else 1.0
     today_hourly = [comp_map.get(h, (0, 0))[0] for h in range(24)]
     yesterday_hourly = [comp_map.get(h, (0, 0))[1] for h in range(24)]
+    past_hour_total = max(0, hour_map.get(now_kst.hour, 0) - today_hourly[now_kst.hour])
+    avg_this_hour = past_hour_total / max(days - 1, 1)
+    heat_ratio = round((p60 or 0) / avg_this_hour, 2) if avg_this_hour >= 1 else 1.0
 
     payload = {
         "days": days,

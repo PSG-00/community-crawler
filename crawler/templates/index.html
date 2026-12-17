@@ -763,10 +763,10 @@
                 const maxU = Math.max(1, lp.u60 || 1);
                 const heat = lp.heat_ratio || 1;
                 const heatBadge = heat >= 1.4
-                    ? `<span class="text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 px-2 py-0.5 rounded-full">🔥 평소 대비 ${heat}배 활활</span>`
+                    ? `<span class="text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 px-2 py-0.5 rounded-full" title="최근 1시간(60분) 글 수 ÷ 과거 동시간대 평균">🔥 최근 1시간 · 평소의 ${heat}배</span>`
                     : (heat >= 0.8
-                        ? `<span class="text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">🟢 평소 수준 (${heat}배)</span>`
-                        : `<span class="text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200 px-2 py-0.5 rounded-full">🌙 한산함 (${heat}배)</span>`);
+                        ? `<span class="text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full" title="최근 1시간(60분) 글 수 ÷ 과거 동시간대 평균">🟢 최근 1시간 · 평소의 ${heat}배</span>`
+                        : `<span class="text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200 px-2 py-0.5 rounded-full" title="최근 1시간(60분) 글 수 ÷ 과거 동시간대 평균">🌙 최근 1시간 · 평소의 ${heat}배</span>`);
 
                 const gaugeRow = (label, uCnt, pCnt, barCls) => {
                     const wPct = uCnt > 0 ? Math.max(6, Math.round((uCnt / maxU) * 100)) : 2;

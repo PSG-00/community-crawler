@@ -409,14 +409,9 @@
                                 {% endif %}
                                 <span>{{ topic.time_display }}</span>
                             </span>
-                            <div class="flex items-center gap-1.5">
-                                {% if topic.is_ongoing %}
-                                <span class="text-[10px] font-extrabold bg-rose-600 text-white px-1.5 py-0.5 rounded-md font-mono whitespace-nowrap">~ing</span>
-                                {% endif %}
-                                <span class="text-[11px] text-rose-600 font-bold bg-rose-50 px-2 py-0.5 rounded-lg border border-rose-200/50 whitespace-nowrap">
-                                    🔥 관련 글 {{ topic.post_count }}건
-                                </span>
-                            </div>
+                            <span class="text-[11px] text-rose-600 font-bold bg-rose-50 px-2 py-0.5 rounded-lg border border-rose-200/50 whitespace-nowrap">
+                                🔥 관련 글 {{ topic.post_count }}건
+                            </span>
                         </div>
 
                         <!-- 토픽 주제 제목 -->

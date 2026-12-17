@@ -871,20 +871,23 @@
 
                 const yPts = Array.from({ length: 24 }, (_, h) => `${ptX(h)},${ptY(yHourly[h] || 0)}`).join(' ');
                 const tPts = Array.from({ length: curHr + 1 }, (_, h) => `${ptX(h)},${ptY(tHourly[h] || 0)}`).join(' ');
+                const colW = Number((cPlotW / 23).toFixed(1));
                 const compDots = Array.from({ length: 24 }, (_, h) => {
                     const yv = yHourly[h] || 0;
                     const tv = tHourly[h] || 0;
                     const yc = yCumArr[h] || 0;
                     const tc = h <= curHr ? (tCumArr[h] || 0) : 0;
                     const x = ptX(h);
+                    const rectX = Number((x - colW / 2).toFixed(1));
                     const isCur = h === curHr;
                     return `
-                    <g>
+                    <g class="group cursor-pointer"
+                       onmouseenter="showCompHourInfo(${h}, ${tv}, ${yv}, ${tc}, ${yc}, ${h <= curHr})"
+                       ontouchstart="showCompHourInfo(${h}, ${tv}, ${yv}, ${tc}, ${yc}, ${h <= curHr})">
+                        <rect x="${rectX}" y="${cpY}" width="${colW}" height="${cPlotH}" rx="3" class="fill-transparent group-hover:fill-indigo-500/10 transition-colors" />
+                        <line x1="${x}" y1="${cpY}" x2="${x}" y2="${cpY + cPlotH}" stroke="#6366f1" stroke-width="1" stroke-dasharray="2 2" class="opacity-0 group-hover:opacity-70 transition-opacity" />
                         <circle cx="${x}" cy="${ptY(yv)}" r="2.6" fill="#94a3b8" />
                         ${h <= curHr ? `<circle cx="${x}" cy="${ptY(tv)}" r="${isCur ? 4.5 : 3}" fill="${isCur ? '#10b981' : '#4f46e5'}" stroke="#ffffff" stroke-width="1.5" />` : ''}
-                        <circle cx="${x}" cy="${CH / 2}" r="14" fill="transparent" class="cursor-pointer"
-                            onmouseenter="showCompHourInfo(${h}, ${tv}, ${yv}, ${tc}, ${yc}, ${h <= curHr})"
-                            ontouchstart="showCompHourInfo(${h}, ${tv}, ${yv}, ${tc}, ${yc}, ${h <= curHr})" />
                     </g>`;
                 }).join('');
 

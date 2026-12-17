@@ -171,6 +171,18 @@ def init_db():
     );
     CREATE INDEX IF NOT EXISTS idx_author_nick_sess_code ON author_nickname_sessions (author_code, last_seen_at DESC, session_id DESC);
     CREATE INDEX IF NOT EXISTS idx_author_nick_sess_first ON author_nickname_sessions (author_code, first_seen_at ASC, session_id ASC);
+
+    CREATE TABLE IF NOT EXISTS admin_access_logs (
+        log_id SERIAL PRIMARY KEY,
+        ip_address VARCHAR(64) NOT NULL,
+        country_code VARCHAR(16) DEFAULT '',
+        user_agent TEXT DEFAULT '',
+        path VARCHAR(120) NOT NULL,
+        event_type VARCHAR(32) NOT NULL,
+        is_authed BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_admin_access_logs_created ON admin_access_logs (created_at DESC);
     """
     with get_db() as conn:
         with conn.cursor() as cur:

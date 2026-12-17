@@ -69,6 +69,40 @@ def resolve_ip_countries_batch(ips: list) -> dict:
     return {ip: _IP_COUNTRY_CACHE.get(ip, "") for ip in ips}
 
 
+def _extract_client_ip(request: Request) -> tuple[str, str]:
+    """프록시/Cloudflare 헤더를 고려해 클라이언트 IP와 국가코드 추출"""
+    ip = (
+        request.headers.get("cf-connecting-ip")
+        or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        or request.headers.get("x-real-ip")
+        or (request.client.host if request.client else "unknown")
+    ).strip()[:64]
+    cf_country = (request.headers.get("cf-ipcountry") or "").strip().upper()
+    if cf_country in ("", "XX", "T1"):
+        cf_country = _IP_COUNTRY_CACHE.get(ip, "")
+    else:
+        _IP_COUNTRY_CACHE[ip] = cf_country
+    return ip, cf_country
+
+
+def record_admin_access(request: Request, event_type: str, is_authed: bool):
+    """관리자 페이지 열람 및 로그인 시도(성공/실패) IP·기기 로그 기록"""
+    try:
+        ip, cf_country = _extract_client_ip(request)
+        ua = (request.headers.get("user-agent") or "").strip()[:400]
+        path = str(request.url.path)[:120]
+        now_naive = datetime.now(KST).replace(tzinfo=None)
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    INSERT INTO admin_access_logs (ip_address, country_code, user_agent, path, event_type, is_authed, created_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """, (ip, cf_country, ua, path, event_type, is_authed, now_naive))
+            conn.commit()
+    except Exception:
+        pass
+
+
 def record_site_metric(request: Request, is_page_view: bool = False, is_search: bool = False, is_content_view: bool = False):
     """일반 사용자 접속·검색·본문 열람 시 일별 조회수 및 접속 IP/국가 통계 기록"""
     try:
@@ -78,17 +112,7 @@ def record_site_metric(request: Request, is_page_view: bool = False, is_search: 
         if is_page_view and not is_search and not is_content_view and SPOOF_BOT_UA_RE.search(ua):
             return
 
-        ip = (
-            request.headers.get("cf-connecting-ip")
-            or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-            or request.headers.get("x-real-ip")
-            or (request.client.host if request.client else "unknown")
-        ).strip()[:64]
-        cf_country = (request.headers.get("cf-ipcountry") or "").strip().upper()
-        if cf_country in ("", "XX", "T1"):
-            cf_country = _IP_COUNTRY_CACHE.get(ip, "")
-        else:
-            _IP_COUNTRY_CACHE[ip] = cf_country
+        ip, cf_country = _extract_client_ip(request)
 
         now_kst = datetime.now(KST)
         today_kst = now_kst.date()
@@ -1103,6 +1127,7 @@ def api_get_post_content(
 @app.get("/admin", response_class=HTMLResponse)
 def admin_page(request: Request):
     is_authed = verify_admin(request)
+    record_admin_access(request, event_type="page_view", is_authed=is_authed)
     return templates.TemplateResponse(
         request=request,
         name="admin.html",
@@ -1115,7 +1140,9 @@ async def admin_login(request: Request):
     body = await request.json()
     pw = (body.get("password") or "").strip()
     if pw != ADMIN_PASSWORD:
+        record_admin_access(request, event_type="login_failed", is_authed=False)
         return JSONResponse({"success": False, "message": "비밀번호가 일치하지 않습니다."}, status_code=401)
+    record_admin_access(request, event_type="login_success", is_authed=True)
     resp = JSONResponse({"success": True})
     resp.set_cookie(
         key="admin_auth",
@@ -1132,6 +1159,42 @@ def admin_logout():
     resp = JSONResponse({"success": True})
     resp.delete_cookie("admin_auth")
     return resp
+
+
+@app.get("/api/admin/access-logs")
+def admin_get_access_logs(request: Request, limit: int = Query(100, ge=1, le=500)):
+    """관리자 전용: 최근 관리자 영역 접근 및 로그인 시도 IP·기기 로그 조회"""
+    if not verify_admin(request):
+        raise HTTPException(status_code=401, detail="관리자 인증이 필요합니다.")
+
+    current_ip, current_country = _extract_client_ip(request)
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT log_id, ip_address, country_code, user_agent, path, event_type, is_authed, created_at
+                FROM admin_access_logs
+                ORDER BY created_at DESC, log_id DESC
+                LIMIT %s
+            """, (limit,))
+            rows = cur.fetchall()
+
+    logs = [{
+        "log_id": r[0],
+        "ip": r[1],
+        "country": r[2] or "",
+        "user_agent": r[3] or "",
+        "path": r[4],
+        "event_type": r[5],
+        "is_authed": bool(r[6]),
+        "is_other_ip": (r[1] != current_ip),
+        "created_at": r[7].strftime("%Y-%m-%d %H:%M:%S") if r[7] else "",
+    } for r in rows]
+
+    return {
+        "current_ip": current_ip,
+        "current_country": current_country,
+        "logs": logs,
+    }
 
 
 @app.get("/api/admin/notes")

@@ -522,7 +522,8 @@ def get_recent_topics(limit: int = 16):
                 rows = cur.fetchall()
 
         topics = []
-        now_date = datetime.now(KST).date()
+        now_kst = datetime.now(KST).replace(tzinfo=None)
+        now_date = now_kst.date()
         for r in rows:
             kws = r[7]
             if isinstance(kws, str):
@@ -533,23 +534,27 @@ def get_recent_topics(limit: int = 16):
             
             w_start = r[2]
             w_end = r[3]
+            is_ongoing = (now_kst - w_end).total_seconds() <= 15 * 60
+            end_label = "진행 중" if is_ongoing else w_end.strftime('%H:%M')
             if w_start.date() == now_date:
-                time_display = f"오늘 {w_start.strftime('%H:%M')} ~ {w_end.strftime('%H:%M')}"
+                time_display = f"오늘 {w_start.strftime('%H:%M')} ~ {end_label}"
             else:
-                time_display = f"{w_start.strftime('%m/%d %H:%M')} ~ {w_end.strftime('%H:%M')}"
+                time_display = f"{w_start.strftime('%m/%d %H:%M')} ~ {end_label}"
 
             # 주요 키워드 리스트
             keyword_list = [k["word"] if isinstance(k, dict) else str(k) for k in kws]
 
             # 토픽 시간대 검색용 시작/종료 시각 (앞뒤 5분 여유 포함, datetime-local 포맷)
             search_start = (w_start - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M")
-            search_end = (w_end + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M")
+            search_end_dt = now_kst if is_ongoing else w_end
+            search_end = (search_end_dt + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M")
 
             topics.append({
                 "event_id": r[0],
                 "gallery_id": r[1],
                 "window_start": str(r[2]),
                 "window_end": str(r[3]),
+                "is_ongoing": is_ongoing,
                 "search_start": search_start,
                 "search_end": search_end,
                 "time_display": time_display,

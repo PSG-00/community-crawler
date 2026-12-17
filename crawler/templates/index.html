@@ -394,16 +394,29 @@
             {% if recent_topics %}
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3" id="topicsGrid">
                 {% for topic in recent_topics %}
-                <div class="bg-white rounded-2xl border border-amber-200/90 p-3.5 sm:p-4 shadow-2xs hover:border-amber-400 transition flex flex-col justify-between">
+                <div class="bg-white rounded-2xl border {% if topic.is_ongoing %}border-rose-300 ring-1 ring-rose-200/70{% else %}border-amber-200/90{% endif %} p-3.5 sm:p-4 shadow-2xs hover:border-amber-400 transition flex flex-col justify-between">
                     <div>
                         <!-- 시간대 & 글 화력 -->
                         <div class="flex items-center justify-between gap-2 text-xs mb-2">
-                            <span class="font-semibold text-amber-800 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200/70 text-[11px] sm:text-xs whitespace-nowrap">
-                                <i class="fa-regular fa-clock mr-1"></i>{{ topic.time_display }}
+                            <span class="font-semibold {% if topic.is_ongoing %}text-rose-800 bg-rose-50 border-rose-200{% else %}text-amber-800 bg-amber-50 border-amber-200/70{% endif %} px-2.5 py-1 rounded-lg border text-[11px] sm:text-xs whitespace-nowrap inline-flex items-center gap-1.5">
+                                {% if topic.is_ongoing %}
+                                <span class="relative flex h-2 w-2">
+                                    <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+                                    <span class="relative inline-flex rounded-full h-2 w-2 bg-rose-500"></span>
+                                </span>
+                                {% else %}
+                                <i class="fa-regular fa-clock"></i>
+                                {% endif %}
+                                <span>{{ topic.time_display }}</span>
                             </span>
-                            <span class="text-[11px] text-rose-600 font-bold bg-rose-50 px-2 py-0.5 rounded-lg border border-rose-200/50 whitespace-nowrap">
-                                🔥 관련 글 {{ topic.post_count }}건
-                            </span>
+                            <div class="flex items-center gap-1.5">
+                                {% if topic.is_ongoing %}
+                                <span class="text-[10px] font-extrabold bg-rose-600 text-white px-1.5 py-0.5 rounded-md font-mono whitespace-nowrap">~ing</span>
+                                {% endif %}
+                                <span class="text-[11px] text-rose-600 font-bold bg-rose-50 px-2 py-0.5 rounded-lg border border-rose-200/50 whitespace-nowrap">
+                                    🔥 관련 글 {{ topic.post_count }}건
+                                </span>
+                            </div>
                         </div>
 
                         <!-- 토픽 주제 제목 -->

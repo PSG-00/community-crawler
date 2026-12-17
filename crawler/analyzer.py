@@ -280,7 +280,7 @@ class TopicAnalyzer:
 
         return new_id
 
-    def analyze_window(self, end_dt=None, window_minutes=90, learned_rules=None, is_realtime=False):
+    def analyze_window(self, end_dt=None, window_minutes=90, learned_rules=None, is_realtime=False, min_posts=5, min_cluster_posts=7):
         """
         LLM 무사용 100% 단어 노트 & 동시출현 연관성 클러스터 분석 (학습 노트 연동)
         """
@@ -290,7 +290,7 @@ class TopicAnalyzer:
         baseline_start = start_dt - timedelta(hours=24)
 
         target_posts = self.fetch_posts_between(start_dt, end_dt)
-        if len(target_posts) < 12:
+        if len(target_posts) < 10:
             return []
 
         if learned_rules is None:
@@ -301,8 +301,8 @@ class TopicAnalyzer:
             target_posts, baseline_posts,
             baseline_hours=24,
             target_hours=window_minutes / 60.0,
-            min_posts=5,
-            min_cluster_posts=7,
+            min_posts=min_posts,
+            min_cluster_posts=min_cluster_posts,
             learned_rules=learned_rules,
         )
         if not clusters:
@@ -354,21 +354,25 @@ class TopicAnalyzer:
 
 
 def run_analyzer_loop():
-    """3분 간격 실시간 단어 노트 트렌드 감지 및 주기적 학습 노트 갱신 워커"""
+    """1분 간격 실시간 단어 노트 트렌드 감지(20분 초동 + 90분 확장) 및 주기적 학습 노트 갱신 워커"""
     analyzer = TopicAnalyzer(gallery_id="rescene1")
-    log("트렌드감지기", "🚀 단어노트 & 학습노트(Learning Note) 기반 실시간 3분 트렌드 감지 워커 시작")
+    log("트렌드감지기", "🚀 단어노트 & 학습노트(Learning Note) 기반 실시간 1분 트렌드 감지 워커 시작")
 
     analyzer.reset_and_regenerate_24h()
 
     cycle = 0
     while True:
-        time.sleep(180)  # 3분마다 초고속 실시간 트렌드 감지
+        time.sleep(60)  # 1분마다 초고속 실시간 트렌드 감지
         cycle += 1
         try:
-            # 30분(10사이클)마다 최근 24시간 학습 노트 자동 업데이트
-            if cycle % 10 == 0:
+            # 30분(30사이클)마다 최근 24시간 학습 노트 자동 업데이트
+            if cycle % 30 == 0:
                 analyzer.sync_learning_notes()
-            analyzer.analyze_window(end_dt=get_now_kst(), window_minutes=90, is_realtime=True)
+            now_k = get_now_kst()
+            # 1) 최근 20분 초동 급등 포착 (타오르기 시작할 때 즉시 등록)
+            analyzer.analyze_window(end_dt=now_k, window_minutes=20, min_posts=4, min_cluster_posts=5, is_realtime=True)
+            # 2) 최근 90분 창으로 진행 중(~ing) 토픽 지속 병합·확장
+            analyzer.analyze_window(end_dt=now_k, window_minutes=90, min_posts=5, min_cluster_posts=7, is_realtime=True)
         except Exception as e:
             log("트렌드감지기", f"분석 오류: {e}")
 

@@ -1,3 +1,4 @@
+import os
 import time
 import html
 import re
@@ -10,6 +11,7 @@ from typing import Optional
 from fastapi import FastAPI, Request, Query, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 from database import get_db, init_db
 from analyzer import TopicAnalyzer
 from notifier import validate_webhook_url, send_test_webhook
@@ -25,7 +27,7 @@ templates = Jinja2Templates(directory="templates")
 UA_PC = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 UA_M = 'Mozilla/5.0 (Linux; Android 13; SM-G981B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'
 
-ADMIN_PASSWORD = "remine0326"
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "remine0326")
 ADMIN_TOKEN = hashlib.sha256(f"rescene_admin_{ADMIN_PASSWORD}".encode()).hexdigest()
 
 
@@ -827,13 +829,14 @@ def api_member_si_participants(
 
 
 @app.get("/api/chat/config")
-def api_chat_config():
+def api_chat_config(request: Request):
     from chatbot import SERVER_GEMINI_KEY, SERVER_GROQ_KEY, FREE_DAILY_LIMIT, _history_db_exists
     return {
         "has_server_gemini": bool(SERVER_GEMINI_KEY),
         "has_server_groq": bool(SERVER_GROQ_KEY),
         "free_daily_limit": FREE_DAILY_LIMIT,
         "has_history_db": _history_db_exists(),
+        "is_admin": verify_admin(request),
     }
 
 
@@ -846,12 +849,15 @@ async def api_chat(request: Request):
     user_api_key = (body.get("api_key") or "").strip()
     history = body.get("history") if isinstance(body.get("history"), list) else []
     ip, _ = _extract_client_ip(request)
-    result = run_chatbot(
+    is_admin = verify_admin(request)
+    result = await run_in_threadpool(
+        run_chatbot,
         question=question,
         provider=provider,
         user_api_key=user_api_key,
         client_ip=ip,
         history=history,
+        is_admin=is_admin,
     )
     status_code = 200 if result.get("ok") else 400
     return JSONResponse(result, status_code=status_code)

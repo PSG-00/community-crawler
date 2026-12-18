@@ -1975,6 +1975,14 @@
                            class="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:border-indigo-500">
                 </div>
                 <p id="chatConfigHint" class="text-[11px] text-slate-500"></p>
+                <div class="pt-2 border-t border-slate-200/80 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <span id="chatAdminStatus" class="text-[11px] font-bold text-slate-600 shrink-0">🔒 관리자 전용 기능: 미인증</span>
+                    <div id="chatAdminAuthForm" class="flex flex-1 gap-1.5">
+                        <input type="password" id="chatAdminPwInput" placeholder="관리자 비밀번호 입력 (고닉 프로필·닉변 이력 조회용)"
+                               class="flex-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:border-indigo-500">
+                        <button type="button" onclick="authChatAdmin()" class="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer shrink-0">인증</button>
+                    </div>
+                </div>
             </div>
 
             <!-- 대화 영역 -->
@@ -2025,7 +2033,41 @@
                             ? `서버 무료 제공: IP당 일 ${cfg.free_daily_limit}회 · 과거 히스토리 DB: ${cfg.has_history_db ? '연결됨' : '90일+원문 모드'}`
                             : `본인 Gemini 또는 Groq API 키를 입력해 주세요. (과거 히스토리 DB: ${cfg.has_history_db ? '112만 건 연결됨' : '미연결 · 90일+원문 모드'})`;
                     }
+                    updateChatAdminBadge(Boolean(cfg.is_admin));
                 }).catch(() => {});
+            }
+        }
+
+        function updateChatAdminBadge(isAdmin) {
+            const st = document.getElementById('chatAdminStatus');
+            const fm = document.getElementById('chatAdminAuthForm');
+            if (st) {
+                st.innerText = isAdmin ? '🔓 관리자 인증됨 (프로필·닉변 조회 가능)' : '🔒 관리자 전용 기능: 미인증';
+                st.className = isAdmin ? 'text-[11px] font-bold text-emerald-600 shrink-0' : 'text-[11px] font-bold text-slate-600 shrink-0';
+            }
+            if (fm) fm.classList.toggle('hidden', isAdmin);
+        }
+
+        async function authChatAdmin() {
+            const inp = document.getElementById('chatAdminPwInput');
+            const pw = (inp?.value || '').trim();
+            if (!pw) { alert('관리자 비밀번호를 입력해 주세요.'); return; }
+            try {
+                const r = await fetch('/api/admin/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ password: pw })
+                });
+                const d = await r.json();
+                if (r.ok && d.success) {
+                    if (inp) inp.value = '';
+                    updateChatAdminBadge(true);
+                    alert('관리자 인증이 완료되었습니다.');
+                } else {
+                    alert(d.message || '비밀번호가 일치하지 않습니다.');
+                }
+            } catch (e) {
+                alert('인증 요청 중 오류가 발생했습니다.');
             }
         }
 
@@ -2125,11 +2167,17 @@
                     chatHistory.push({ role: 'assistant', content: data.answer || '' });
                     if (chatHistory.length > 10) chatHistory = chatHistory.slice(-10);
 
+                    const escHtml = (v) => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
                     const metaHtml = (data.tools_used && data.tools_used.length)
-                        ? `<div class="text-[10px] font-mono text-slate-400 mt-1.5 pt-1.5 border-t border-slate-100">🔍 조회: ${data.tools_used.join(' → ')}</div>`
+                        ? `<div class="text-[10px] font-mono text-slate-400 mt-1.5 pt-1.5 border-t border-slate-100">🔍 조회: ${data.tools_used.map(escHtml).join(' → ')}</div>`
                         : '';
                     loadingDiv.className = 'bg-white border border-slate-200 rounded-2xl rounded-tl-sm p-3 text-xs sm:text-sm text-slate-800 max-w-[92%] shadow-2xs leading-relaxed break-words';
                     loadingDiv.innerHTML = formatChatText(data.answer) + metaHtml;
+                    if (data.admin_required) {
+                        const panel = document.getElementById('chatSettingsPanel');
+                        if (panel) panel.classList.remove('hidden');
+                        document.getElementById('chatAdminPwInput')?.focus();
+                    }
 
                     const qBadge = document.getElementById('chatQuotaBadge');
                     if (qBadge && typeof data.remaining_quota === 'number' && data.remaining_quota < 900) {

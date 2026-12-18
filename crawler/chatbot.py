@@ -91,6 +91,12 @@ SYSTEM_PROMPT = """너는 '리센느(RESCENE) 마이너 갤러리(센갤)' 아�
   * min_count: 최소 참여 횟수 (기본 1, "여러 번 쓴 사람"이면 2)
   * limit: 1~30
 - get_gallery_summary(days): 갤러리 일별 통계 및 현재 상주 인원(10분/30분/1시간).
+- get_author_profile(query): 특정 고닉(현재 닉네임, 이전 닉네임, 또는 식별코드)의 최초 글, 누적 글 수(전체/90일/오늘/어제), 닉네임 변경 이력, 최근 글 조회.
+- compare_authors(queries): 2~4명의 작성자(닉네임 또는 식별코드 리스트)의 글 수·활동 기간을 나란히 비교.
+- get_recent_topics(limit): 현재 진행 중(~ing) 및 최근 24시간 실시간 떡밥/트렌드 타임라인 조회("요즘 떡밥 뭐야?", "오늘 무슨 일 있었어?").
+- get_legendary_posts(sort, start_date, end_date, limit): 역대 또는 특정 기간의 추천수("recommends")/댓글수("replies")/조회수("views") 폭발 레전드 글 TOP N 조회.
+- get_daily_volume_ranking(mode, start_date, end_date, limit): mode="days"(역대 최고 화력 날짜 TOP N) 또는 mode="monthly"(월별 게시글 수 성장 추이) 조회.
+- get_first_mentions(keyword, limit): 특정 단어·사건·멤버시(예: "리브시", "거제시", "피클볼")가 센갤 역사상 최초로 등장한 글 조회.
 - run_readonly_sql(sql): 위 도구로 해결 안 되는 복합/특수 조건 질문용 읽기 전용 SQLite 쿼리(테이블: posts(post_id, title, nickname, author_code, created_at, reply_count, view_count, recommend_count)). 반드시 SELECT 문만 작성하고 LIMIT 30 이하를 포함하라.
 
 중요: 응답은 반드시 순수 JSON 객체 하나만 출력하라. 코드블록(```)이나 부연 설명을 붙이지 마라."""
@@ -518,6 +524,257 @@ def tool_get_gallery_summary(days: int = 7):
     }
 
 
+def tool_get_author_profile(query: str):
+    q = (query or "").strip()
+    if not q:
+        return {"error": "검색할 닉네임이나 식별코드를 입력해 주세요."}
+
+    now_kst = datetime.now(KST).replace(tzinfo=None)
+    today_start = datetime.combine(now_kst.date(), datetime.min.time())
+    yesterday_start = today_start - timedelta(days=1)
+
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            # 1) author_code 정확 일치 -> 2) latest_nickname 일치 -> 3) 이전 닉네임 세션 일치
+            cur.execute("""
+                SELECT author_code, latest_nickname, first_post_at, last_post_at, total_posts_seen, first_post_id, first_post_title
+                FROM author_profiles
+                WHERE LOWER(author_code) = LOWER(%s)
+                   OR LOWER(latest_nickname) = LOWER(%s)
+                ORDER BY (LOWER(author_code) = LOWER(%s)) DESC, total_posts_seen DESC
+                LIMIT 1
+            """, (q, q, q))
+            prof = cur.fetchone()
+            if not prof:
+                cur.execute("""
+                    SELECT p.author_code, p.latest_nickname, p.first_post_at, p.last_post_at, p.total_posts_seen, p.first_post_id, p.first_post_title
+                    FROM author_nickname_sessions s
+                    JOIN author_profiles p ON p.author_code = s.author_code
+                    WHERE LOWER(s.nickname) = LOWER(%s) OR s.nickname ILIKE %s
+                    ORDER BY (LOWER(s.nickname) = LOWER(%s)) DESC, p.total_posts_seen DESC
+                    LIMIT 1
+                """, (q, f"%{q}%", q))
+                prof = cur.fetchone()
+            if not prof:
+                return {"error": f"'{q}'에 해당하는 고닉 프로필을 찾지 못했습니다."}
+
+            acode = prof[0]
+            cur.execute("""
+                SELECT
+                    COUNT(*),
+                    COUNT(*) FILTER (WHERE created_at >= %s),
+                    COUNT(*) FILTER (WHERE created_at >= %s AND created_at < %s)
+                FROM dc_posts
+                WHERE gallery_id = 'rescene1' AND author_code = %s AND is_deleted = FALSE
+            """, (today_start, yesterday_start, today_start, acode))
+            cnt_90d, today_cnt, yest_cnt = cur.fetchone()
+
+            cur.execute("""
+                SELECT nickname, first_seen_at, last_seen_at, post_count
+                FROM author_nickname_sessions
+                WHERE author_code = %s
+                ORDER BY last_seen_at DESC, session_id DESC
+                LIMIT 15
+            """, (acode,))
+            nicks = [
+                {
+                    "nickname": r[0],
+                    "first_seen": r[1].strftime("%Y-%m-%d") if r[1] else "",
+                    "last_seen": r[2].strftime("%Y-%m-%d") if r[2] else "",
+                    "post_count": r[3],
+                }
+                for r in cur.fetchall()
+            ]
+
+            cur.execute("""
+                SELECT post_id, title, created_at
+                FROM dc_posts
+                WHERE gallery_id = 'rescene1' AND author_code = %s AND is_deleted = FALSE
+                ORDER BY created_at DESC
+                LIMIT 5
+            """, (acode,))
+            recent = [
+                {"post_id": r[0], "title": r[1], "created_at": r[2].strftime("%Y-%m-%d %H:%M") if r[2] else ""}
+                for r in cur.fetchall()
+            ]
+
+    return {
+        "author_code": acode,
+        "latest_nickname": prof[1] or "ㅇㅇ",
+        "first_post_at": prof[2].strftime("%Y-%m-%d %H:%M") if prof[2] else "",
+        "last_post_at": prof[3].strftime("%Y-%m-%d %H:%M") if prof[3] else "",
+        "total_posts_all_time": max(prof[4] or 0, cnt_90d or 0),
+        "posts_90d": cnt_90d or 0,
+        "posts_today": today_cnt or 0,
+        "posts_yesterday": yest_cnt or 0,
+        "first_post": {"post_id": prof[5], "title": prof[6] or ""},
+        "nickname_history": nicks,
+        "recent_posts": recent,
+    }
+
+
+def tool_compare_authors(queries: list):
+    if not isinstance(queries, list) or not queries:
+        return {"error": "비교할 작성자 목록(queries)이 필요합니다."}
+    items = []
+    for q in queries[:4]:
+        res = tool_get_author_profile(str(q))
+        if "error" in res:
+            items.append({"query": q, "error": res["error"]})
+        else:
+            items.append({
+                "nickname": res["latest_nickname"],
+                "author_code": res["author_code"],
+                "total_posts_all_time": res["total_posts_all_time"],
+                "posts_90d": res["posts_90d"],
+                "posts_today": res["posts_today"],
+                "posts_yesterday": res["posts_yesterday"],
+                "first_post_at": res["first_post_at"],
+                "last_post_at": res["last_post_at"],
+            })
+    return {"comparison": items}
+
+
+def tool_get_recent_topics(limit: int = 10):
+    from app import get_recent_topics
+    limit = max(1, min(int(limit or 10), 20))
+    topics = get_recent_topics(limit=limit)
+    return {
+        "topics": [
+            {
+                "title": t.get("title"),
+                "time_display": t.get("time_display"),
+                "is_ongoing": t.get("is_ongoing"),
+                "post_count": t.get("post_count"),
+                "summary": t.get("summary"),
+                "keywords": (t.get("keyword_list") or [])[:5],
+            }
+            for t in topics
+        ]
+    }
+
+
+def tool_get_legendary_posts(sort: str = "recommends", start_date: str = "", end_date: str = "", limit: int = 10):
+    if not _history_db_exists():
+        return {"error": "히스토리 DB가 연결되어 있지 않습니다."}
+    limit = max(1, min(int(limit or 10), 25))
+    order_map = {
+        "recommends": "recommend_count DESC, reply_count DESC",
+        "replies": "reply_count DESC, recommend_count DESC",
+        "views": "view_count DESC, recommend_count DESC",
+    }
+    order_sql = order_map.get(sort, order_map["recommends"])
+    wheres = ["1=1"]
+    params = []
+    if start_date and re.match(r"^\d{4}-\d{2}-\d{2}$", start_date):
+        wheres.append("created_at >= ?")
+        params.append(f"{start_date} 00:00:00")
+    if end_date and re.match(r"^\d{4}-\d{2}-\d{2}$", end_date):
+        wheres.append("created_at <= ?")
+        params.append(f"{end_date} 23:59:59")
+
+    sconn = _open_readonly_history()
+    try:
+        rows = sconn.execute(
+            f"""
+            SELECT post_id, created_at, nickname, author_code, recommend_count, reply_count, view_count, title
+            FROM posts
+            WHERE {' AND '.join(wheres)}
+            ORDER BY {order_sql}
+            LIMIT ?
+            """,
+            tuple(params + [limit]),
+        ).fetchall()
+    finally:
+        sconn.close()
+
+    return {
+        "sort": sort,
+        "posts": [
+            {
+                "post_id": r[0],
+                "created_at": r[1],
+                "nickname": r[2],
+                "author_code": r[3],
+                "recommend_count": r[4],
+                "reply_count": r[5],
+                "view_count": r[6],
+                "title": r[7],
+            }
+            for r in rows
+        ],
+    }
+
+
+def tool_get_daily_volume_ranking(mode: str = "days", start_date: str = "", end_date: str = "", limit: int = 15):
+    if not _history_db_exists():
+        return {"error": "히스토리 DB가 연결되어 있지 않습니다."}
+    limit = max(1, min(int(limit or 15), 36))
+    wheres = ["1=1"]
+    params = []
+    if start_date and re.match(r"^\d{4}-\d{2}-\d{2}$", start_date):
+        wheres.append("created_at >= ?")
+        params.append(f"{start_date} 00:00:00")
+    if end_date and re.match(r"^\d{4}-\d{2}-\d{2}$", end_date):
+        wheres.append("created_at <= ?")
+        params.append(f"{end_date} 23:59:59")
+
+    sconn = _open_readonly_history()
+    try:
+        if mode == "monthly":
+            rows = sconn.execute(
+                f"SELECT substr(created_at, 1, 7) AS ym, COUNT(*) AS cnt FROM posts WHERE {' AND '.join(wheres)} GROUP BY ym ORDER BY ym ASC",
+                tuple(params),
+            ).fetchall()
+            return {"mode": "monthly", "months": [{"month": r[0], "post_count": r[1]} for r in rows]}
+
+        rows = sconn.execute(
+            f"SELECT substr(created_at, 1, 10) AS d, COUNT(*) AS cnt FROM posts WHERE {' AND '.join(wheres)} GROUP BY d ORDER BY cnt DESC LIMIT ?",
+            tuple(params + [limit]),
+        ).fetchall()
+        return {"mode": "days", "top_days": [{"date": r[0], "post_count": r[1]} for r in rows]}
+    finally:
+        sconn.close()
+
+
+def tool_get_first_mentions(keyword: str, limit: int = 5):
+    kw = (keyword or "").strip()
+    if not kw:
+        return {"error": "검색어가 비어 있습니다."}
+    if not _history_db_exists():
+        return {"error": "히스토리 DB가 연결되어 있지 않습니다."}
+    limit = max(1, min(int(limit or 5), 15))
+    sconn = _open_readonly_history()
+    try:
+        rows = sconn.execute(
+            """
+            SELECT post_id, created_at, nickname, author_code, reply_count, recommend_count, title
+            FROM posts
+            WHERE title LIKE ?
+            ORDER BY post_id ASC
+            LIMIT ?
+            """,
+            (f"%{kw}%", limit),
+        ).fetchall()
+    finally:
+        sconn.close()
+    return {
+        "keyword": kw,
+        "first_posts": [
+            {
+                "post_id": r[0],
+                "created_at": r[1],
+                "nickname": r[2],
+                "author_code": r[3],
+                "reply_count": r[4],
+                "recommend_count": r[5],
+                "title": r[6],
+            }
+            for r in rows
+        ],
+    }
+
+
 def tool_run_readonly_sql(sql: str):
     if not _history_db_exists():
         return {"error": "현재 서버에 112만 건 히스토리 SQLite DB가 없어 임의 SQL 조회를 사용할 수 없습니다."}
@@ -551,6 +808,12 @@ TOOL_DISPATCH = {
     "get_member_si_stats": tool_get_member_si_stats,
     "get_member_si_participants": tool_get_member_si_participants,
     "get_gallery_summary": tool_get_gallery_summary,
+    "get_author_profile": tool_get_author_profile,
+    "compare_authors": tool_compare_authors,
+    "get_recent_topics": tool_get_recent_topics,
+    "get_legendary_posts": tool_get_legendary_posts,
+    "get_daily_volume_ranking": tool_get_daily_volume_ranking,
+    "get_first_mentions": tool_get_first_mentions,
     "run_readonly_sql": tool_run_readonly_sql,
 }
 

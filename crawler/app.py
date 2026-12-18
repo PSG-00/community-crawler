@@ -826,6 +826,35 @@ def api_member_si_participants(
     }
 
 
+@app.get("/api/chat/config")
+def api_chat_config():
+    from chatbot import SERVER_GEMINI_KEY, SERVER_GROQ_KEY, FREE_DAILY_LIMIT, _history_db_exists
+    return {
+        "has_server_gemini": bool(SERVER_GEMINI_KEY),
+        "has_server_groq": bool(SERVER_GROQ_KEY),
+        "free_daily_limit": FREE_DAILY_LIMIT,
+        "has_history_db": _history_db_exists(),
+    }
+
+
+@app.post("/api/chat")
+async def api_chat(request: Request):
+    from chatbot import run_chatbot
+    body = await request.json()
+    question = (body.get("question") or "").strip()
+    provider = (body.get("provider") or "gemini").strip().lower()
+    user_api_key = (body.get("api_key") or "").strip()
+    ip, _ = _extract_client_ip(request)
+    result = run_chatbot(
+        question=question,
+        provider=provider,
+        user_api_key=user_api_key,
+        client_ip=ip,
+    )
+    status_code = 200 if result.get("ok") else 400
+    return JSONResponse(result, status_code=status_code)
+
+
 _ARCHIVE_STATS_CACHE = {}
 
 

@@ -1,0 +1,639 @@
+"""
+센갤 아카이브 AI 챗봇 엔진:
+- 1차 무관 질문 가드 + IP별 일일 무료 쿼터 관리 + BYOK(사용자 Gemini/Groq 키 지원)
+- 전용 아카이브 도구(PostgreSQL 90일/영구 프로필 + 디시 원문 온디맨드 조회)
+- 만능 폴백 도구: Read-Only SQLite(rescene1_history.db) 샌드박스 쿼리 실행
+"""
+import html as html_lib
+import json
+import os
+import re
+import sqlite3
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+from database import get_db
+
+KST = timezone(timedelta(hours=9))
+UA_PC = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+# 서버 기본 무료 API 키 (환경변수로 주입) & 일일 무료 한도
+SERVER_GEMINI_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+SERVER_GROQ_KEY = os.getenv("GROQ_API_KEY", "").strip()
+FREE_DAILY_LIMIT = int(os.getenv("CHATBOT_FREE_DAILY_LIMIT", "10"))
+
+# 112만 건 히스토리 SQLite 경로 (있으면 과거 전수 검색/Read-Only SQL 활성화)
+_BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HISTORY_DB_PATH = os.getenv(
+    "HISTORY_DB_PATH",
+    os.path.join(_BASE_DIR, "scratch", "rescene1_history.db"),
+)
+
+# IP별 일일 무료 사용량 (메모리 추적: {(ip, date_str): count})
+_IP_QUOTA = {}
+
+GEMINI_MODELS = [
+    "gemma-3-27b-it",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
+]
+GROQ_MODELS = [
+    "openai/gpt-oss-20b",
+    "llama-3.1-8b-instant",
+]
+
+SYSTEM_PROMPT = """너는 '리센느(RESCENE) 마이너 갤러리(센갤)' 아카이브 전용 AI 데이터 분석가다.
+반드시 한국어로 간결하고 정확하게 답변하라. 추측하거나 없는 글 번호·닉네임·숫자를 지어내지 마라.
+
+[질문 처리 규칙]
+1. 리센느(멤버: 원이, 리브, 미나미, 메이, 제나 / 팬덤 리마인 / 센갤 / 아카이브 / K-POP)와 전혀 무관한 질문(예: 코딩 숙제, 일반 상식, 주식, 타 분야 잡담 등)이면 즉시 아래 JSON만 반환하라:
+   {"action": "unrelated", "answer": "리센느 및 센갤 아카이브와 관련된 질문만 답변할 수 있습니다."}
+2. 데이터가 필요한 질문이면 아래 도구 중 하나를 호출하라(최대 3회 반복 가능):
+   {"action": "tool", "tool": "도구이름", "args": {...}}
+3. 충분한 데이터를 얻었거나, 아카이브 조회 없이도 답할 수 있는 리센느 일반 질문이면 최종 답변을 반환하라:
+   {"action": "final", "answer": "최종 답변(마크다운 가능, 글번호는 #12345 형태로 표기)"}
+
+[사용 가능한 도구]
+- get_top_authors(scope, kind, limit): 작성자 글 수 랭킹 조회.
+  * scope: "today" | "yesterday" | "7d" | "30d" | "90d" | "all_time"
+  * kind: "fixed"(고닉만) | "ip"(유동만) | "all"(전체)
+  * limit: 1~50 (기본 10, top30 요청 시 30)
+- get_posts_by_date(date, order, limit): 특정 날짜(YYYY-MM-DD) 게시글 조회.
+  * order: "first"(첫글부터) | "last"(마지막글부터) | "top"(추천+댓글순)
+  * limit: 1~10
+- search_posts(keyword, sort, start_date, end_date, limit): 키워드로 게시글 검색(90일 내 본문+제목 및 과거 히스토리 DB 제목).
+  * sort: "recent" | "oldest" | "replies" | "recommends"
+  * start_date, end_date: 선택 (YYYY-MM-DD)
+- get_post_content(post_id): 특정 글 번호(#post_id)의 제목·작성자·날짜·본문 원문 조회.
+- get_member_si_stats(date): 특정 날짜(YYYY-MM-DD, 생략 시 오늘)의 멤버시·데뷔시 현황.
+- get_gallery_summary(days): 갤러리 일별 통계 및 현재 상주 인원(10분/30분/1시간).
+- run_readonly_sql(sql): 위 도구로 해결 안 되는 복합/특수 조건 질문용 읽기 전용 SQLite 쿼리(테이블: posts(post_id, title, nickname, author_code, created_at, reply_count, view_count, recommend_count)). 반드시 SELECT 문만 작성하고 LIMIT 30 이하를 포함하라.
+
+중요: 응답은 반드시 순수 JSON 객체 하나만 출력하라. 코드블록(```)이나 부연 설명을 붙이지 마라."""
+
+
+def check_and_consume_quota(ip: str, has_user_key: bool) -> tuple[bool, int]:
+    """무료 키 사용 시 IP당 일일 횟수 제한 확인. (허용여부, 남은횟수)"""
+    if has_user_key:
+        return True, 999
+    today_str = datetime.now(KST).strftime("%Y-%m-%d")
+    if len(_IP_QUOTA) > 2000:
+        _IP_QUOTA.clear()
+    key = (ip, today_str)
+    used = _IP_QUOTA.get(key, 0)
+    if used >= FREE_DAILY_LIMIT:
+        return False, 0
+    _IP_QUOTA[key] = used + 1
+    return True, max(0, FREE_DAILY_LIMIT - (used + 1))
+
+
+def _history_db_exists() -> bool:
+    return bool(HISTORY_DB_PATH and os.path.exists(HISTORY_DB_PATH))
+
+
+def _open_readonly_history():
+    uri = f"file:{HISTORY_DB_PATH}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=3.0)
+    conn.execute("PRAGMA query_only = ON;")
+    start_t = time.monotonic()
+
+    def _timeout_handler():
+        return 1 if (time.monotonic() - start_t) > 1.5 else 0
+
+    conn.set_progress_handler(_timeout_handler, 10000)
+    return conn
+
+
+# ==================== 챗봇 전용 도구 구현 ====================
+
+def tool_get_top_authors(scope: str = "90d", kind: str = "fixed", limit: int = 10):
+    limit = max(1, min(int(limit or 10), 50))
+    now_kst = datetime.now(KST).replace(tzinfo=None)
+    today_start = datetime.combine(now_kst.date(), datetime.min.time())
+    yesterday_start = today_start - timedelta(days=1)
+
+    kind_filter = ""
+    if kind == "fixed":
+        kind_filter = " AND author_code !~ '^\\d+\\.\\d+'"
+    elif kind == "ip":
+        kind_filter = " AND author_code ~ '^\\d+\\.\\d+'"
+
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            if scope == "all_time":
+                cur.execute(f"""
+                    SELECT author_code, latest_nickname, total_posts_seen, first_post_at, last_post_at
+                    FROM author_profiles
+                    WHERE author_code IS NOT NULL AND author_code != '' {kind_filter}
+                    ORDER BY total_posts_seen DESC
+                    LIMIT %s
+                """, (limit,))
+                rows = cur.fetchall()
+                return {
+                    "scope": "all_time (개설 이후 전체 누적)",
+                    "kind": kind,
+                    "authors": [
+                        {
+                            "rank": i,
+                            "author_code": r[0],
+                            "nickname": r[1] or "ㅇㅇ",
+                            "post_count": r[2],
+                            "first_post": r[3].strftime("%Y-%m-%d") if r[3] else "",
+                            "last_post": r[4].strftime("%Y-%m-%d %H:%M") if r[4] else "",
+                        }
+                        for i, r in enumerate(rows, 1)
+                    ],
+                }
+
+            where_dt = ""
+            params = []
+            if scope == "today":
+                where_dt = "AND created_at >= %s"
+                params.append(today_start)
+            elif scope == "yesterday":
+                where_dt = "AND created_at >= %s AND created_at < %s"
+                params.extend([yesterday_start, today_start])
+            elif scope in ("7d", "30d", "90d"):
+                d_num = int(scope[:-1])
+                where_dt = "AND created_at >= %s"
+                params.append(now_kst - timedelta(days=d_num))
+            elif re.match(r"^\d{4}-\d{2}-\d{2}$", str(scope)):
+                d_start = datetime.strptime(scope, "%Y-%m-%d")
+                where_dt = "AND created_at >= %s AND created_at < %s"
+                params.extend([d_start, d_start + timedelta(days=1)])
+
+            cur.execute(f"""
+                SELECT
+                    author_code,
+                    COALESCE(MODE() WITHIN GROUP (ORDER BY nickname), 'ㅇㅇ') AS nick,
+                    COUNT(*) AS cnt
+                FROM dc_posts
+                WHERE gallery_id = 'rescene1'
+                  AND author_code IS NOT NULL AND author_code != ''
+                  {kind_filter}
+                  {where_dt}
+                GROUP BY author_code
+                ORDER BY cnt DESC
+                LIMIT %s
+            """, tuple(params + [limit]))
+            rows = cur.fetchall()
+            return {
+                "scope": scope,
+                "kind": kind,
+                "authors": [
+                    {"rank": i, "author_code": r[0], "nickname": r[1] or "ㅇㅇ", "post_count": r[2]}
+                    for i, r in enumerate(rows, 1)
+                ],
+            }
+
+
+def tool_get_posts_by_date(date: str, order: str = "first", limit: int = 5):
+    limit = max(1, min(int(limit or 5), 15))
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(date or "")):
+        return {"error": "날짜는 YYYY-MM-DD 형식이어야 합니다."}
+
+    target_dt = datetime.strptime(date, "%Y-%m-%d")
+    cutoff_90d = datetime.now(KST).replace(tzinfo=None) - timedelta(days=88)
+
+    # 최근 90일 이내면 PostgreSQL dc_posts 우선
+    if target_dt >= cutoff_90d:
+        order_sql = "post_id ASC" if order == "first" else "post_id DESC"
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(f"""
+                    SELECT post_id, title, nickname, author_code, created_at
+                    FROM dc_posts
+                    WHERE gallery_id = 'rescene1' AND is_deleted = FALSE
+                      AND created_at >= %s AND created_at < %s
+                    ORDER BY {order_sql}
+                    LIMIT %s
+                """, (target_dt, target_dt + timedelta(days=1), limit))
+                rows = cur.fetchall()
+        return {
+            "source": "dc_posts (90일 내)",
+            "date": date,
+            "order": order,
+            "posts": [
+                {
+                    "post_id": r[0],
+                    "title": r[1],
+                    "nickname": r[2] or "ㅇㅇ",
+                    "author_code": r[3] or "",
+                    "created_at": r[4].strftime("%Y-%m-%d %H:%M:%S") if r[4] else "",
+                }
+                for r in rows
+            ],
+        }
+
+    # 90일 이전이면 로컬 SQLite 히스토리 DB 조회
+    if not _history_db_exists():
+        return {"error": f"{date}는 90일 이전 과거 데이터이며, 현재 서버에 히스토리 DB가 연결되어 있지 않습니다."}
+
+    order_sql = "post_id ASC"
+    if order == "last":
+        order_sql = "post_id DESC"
+    elif order == "top":
+        order_sql = "(recommend_count * 2 + reply_count) DESC, post_id ASC"
+
+    sconn = _open_readonly_history()
+    try:
+        rows = sconn.execute(
+            f"""
+            SELECT post_id, title, nickname, author_code, created_at, reply_count, recommend_count
+            FROM posts
+            WHERE created_at LIKE ?
+            ORDER BY {order_sql}
+            LIMIT ?
+            """,
+            (f"{date}%", limit),
+        ).fetchall()
+    finally:
+        sconn.close()
+
+    return {
+        "source": "history_db (전체 아카이브)",
+        "date": date,
+        "order": order,
+        "posts": [
+            {
+                "post_id": r[0],
+                "title": r[1],
+                "nickname": r[2],
+                "author_code": r[3],
+                "created_at": r[4],
+                "reply_count": r[5],
+                "recommend_count": r[6],
+            }
+            for r in rows
+        ],
+    }
+
+
+def tool_search_posts(keyword: str, sort: str = "recent", start_date: str = "", end_date: str = "", limit: int = 15):
+    kw = (keyword or "").strip()
+    if not kw:
+        return {"error": "검색어가 비어 있습니다."}
+    limit = max(1, min(int(limit or 15), 30))
+
+    results = []
+    # 1) 히스토리 DB가 있으면 전체 기간 제목 검색(댓글/추천순/시간순 지원)
+    if _history_db_exists():
+        order_map = {
+            "oldest": "post_id ASC",
+            "replies": "reply_count DESC, post_id DESC",
+            "recommends": "recommend_count DESC, post_id DESC",
+            "recent": "post_id DESC",
+        }
+        order_sql = order_map.get(sort, "post_id DESC")
+        wheres = ["title LIKE ?"]
+        params = [f"%{kw}%"]
+        if start_date and re.match(r"^\d{4}-\d{2}-\d{2}$", start_date):
+            wheres.append("created_at >= ?")
+            params.append(f"{start_date} 00:00:00")
+        if end_date and re.match(r"^\d{4}-\d{2}-\d{2}$", end_date):
+            wheres.append("created_at <= ?")
+            params.append(f"{end_date} 23:59:59")
+
+        sconn = _open_readonly_history()
+        try:
+            rows = sconn.execute(
+                f"""
+                SELECT post_id, title, nickname, author_code, created_at, reply_count, recommend_count
+                FROM posts
+                WHERE {' AND '.join(wheres)}
+                ORDER BY {order_sql}
+                LIMIT ?
+                """,
+                tuple(params + [limit]),
+            ).fetchall()
+        finally:
+            sconn.close()
+
+        for r in rows:
+            results.append({
+                "post_id": r[0],
+                "title": r[1],
+                "nickname": r[2],
+                "author_code": r[3],
+                "created_at": r[4],
+                "reply_count": r[5],
+                "recommend_count": r[6],
+            })
+        return {"source": "history_db", "keyword": kw, "count": len(results), "posts": results}
+
+    # 2) 히스토리 DB 없으면 PostgreSQL 90일 내 제목+본문 검색
+    order_sql = "post_id ASC" if sort == "oldest" else "post_id DESC"
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"""
+                SELECT post_id, title, nickname, author_code, created_at
+                FROM dc_posts
+                WHERE gallery_id = 'rescene1' AND is_deleted = FALSE
+                  AND (title ILIKE %s OR content ILIKE %s)
+                ORDER BY {order_sql}
+                LIMIT %s
+            """, (f"%{kw}%", f"%{kw}%", limit))
+            rows = cur.fetchall()
+    return {
+        "source": "dc_posts (90일 내)",
+        "keyword": kw,
+        "count": len(rows),
+        "posts": [
+            {
+                "post_id": r[0],
+                "title": r[1],
+                "nickname": r[2] or "ㅇㅇ",
+                "author_code": r[3] or "",
+                "created_at": r[4].strftime("%Y-%m-%d %H:%M:%S") if r[4] else "",
+            }
+            for r in rows
+        ],
+    }
+
+
+def tool_get_post_content(post_id: int):
+    pid = int(post_id)
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT post_id, title, content, nickname, author_code, created_at
+                FROM dc_posts
+                WHERE post_id = %s AND is_deleted = FALSE
+            """, (pid,))
+            row = cur.fetchone()
+    if row and row[2] and row[2].strip() not in ("", "__EMPTY__"):
+        return {
+            "source": "dc_posts",
+            "post_id": row[0],
+            "title": row[1],
+            "nickname": row[3] or "ㅇㅇ",
+            "author_code": row[4] or "",
+            "created_at": row[5].strftime("%Y-%m-%d %H:%M:%S") if row[5] else "",
+            "content": row[2][:2500],
+        }
+
+    # DB에 없으면 디시인사이드 원문 온디맨드 1건 조회
+    try:
+        url = f"https://gall.dcinside.com/mgallery/board/view/?id=rescene1&no={pid}"
+        raw = urllib.request.urlopen(
+            urllib.request.Request(url, headers={"User-Agent": UA_PC}),
+            timeout=8,
+        ).read().decode("utf-8", errors="ignore")
+        tit_m = re.search(r'<span class="title_subject">(.*?)</span>', raw, re.S)
+        tit = html_lib.unescape(re.sub(r"<[^>]+>", "", tit_m.group(1))).strip() if tit_m else ""
+        body_m = re.search(r'<div class="write_div"[^>]*>(.*?)</div>\s*<!-- //본문 -->', raw, re.S)
+        if not body_m:
+            body_m = re.search(r'<div class="write_div"[^>]*>(.*?)<div class="btn_recommend_box', raw, re.S)
+        body = ""
+        if body_m:
+            txt = re.sub(r"<script.*?</script>", "", body_m.group(1), flags=re.S)
+            txt = re.sub(r"<br\s*/?>", "\n", txt, flags=re.I)
+            txt = re.sub(r"</p>|</div>", "\n", txt, flags=re.I)
+            txt = html_lib.unescape(re.sub(r"<[^>]+>", " ", txt))
+            body = "\n".join(line.strip() for line in txt.splitlines() if line.strip())
+        return {
+            "source": "dcinside_live",
+            "post_id": pid,
+            "url": url,
+            "title": tit,
+            "content": body[:2500] if body else "(본문 텍스트 없음 / 이미지 글)",
+        }
+    except Exception as e:
+        return {"error": f"#{pid} 원문을 조회할 수 없습니다: {e}"}
+
+
+def tool_get_member_si_stats(date: str = ""):
+    from app import api_member_si
+    data = api_member_si(days=7)
+    target = (date or "").strip()
+    if target:
+        for d in data.get("daily", []):
+            if d["date"] == target:
+                return d
+    return data["daily"][0] if data.get("daily") else {}
+
+
+def tool_get_gallery_summary(days: int = 7):
+    from app import api_archive_stats
+    days = max(7, min(int(days or 7), 90))
+    data = api_archive_stats(days=days)
+    return {
+        "summary": data.get("summary"),
+        "live_presence": {k: v for k, v in (data.get("live_presence") or {}).items() if k != "pulse"},
+    }
+
+
+def tool_run_readonly_sql(sql: str):
+    if not _history_db_exists():
+        return {"error": "현재 서버에 112만 건 히스토리 SQLite DB가 없어 임의 SQL 조회를 사용할 수 없습니다."}
+    cleaned = (sql or "").strip().rstrip(";")
+    if not re.match(r"^(SELECT|WITH)\b", cleaned, re.IGNORECASE):
+        return {"error": "보안상 SELECT 또는 WITH 쿼리만 허용됩니다."}
+    if re.search(r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|ATTACH|DETACH|PRAGMA|VACUUM|CREATE|REPLACE)\b", cleaned, re.IGNORECASE):
+        return {"error": "허용되지 않는 SQL 키워드가 포함되어 있습니다."}
+    if ";" in cleaned:
+        return {"error": "단일 SQL 문장만 실행할 수 있습니다."}
+    if not re.search(r"\bLIMIT\s+\d+\b", cleaned, re.IGNORECASE):
+        cleaned = f"{cleaned} LIMIT 30"
+
+    sconn = _open_readonly_history()
+    try:
+        cur = sconn.execute(cleaned)
+        cols = [d[0] for d in cur.description] if cur.description else []
+        rows = cur.fetchmany(30)
+        return {"columns": cols, "rows": [list(r) for r in rows]}
+    except Exception as e:
+        return {"error": f"SQL 실행 오류: {e}"}
+    finally:
+        sconn.close()
+
+
+TOOL_DISPATCH = {
+    "get_top_authors": tool_get_top_authors,
+    "get_posts_by_date": tool_get_posts_by_date,
+    "search_posts": tool_search_posts,
+    "get_post_content": tool_get_post_content,
+    "get_member_si_stats": tool_get_member_si_stats,
+    "get_gallery_summary": tool_get_gallery_summary,
+    "run_readonly_sql": tool_run_readonly_sql,
+}
+
+
+# ==================== LLM 호출 (Gemini / Groq) ====================
+
+def _call_gemini(api_key: str, messages: list, model: str) -> str:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    contents = []
+    for m in messages:
+        role = "model" if m["role"] == "assistant" else "user"
+        contents.append({"role": role, "parts": [{"text": m["content"]}]})
+
+    payload = {
+        "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+        "contents": contents,
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1200},
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    cands = data.get("candidates") or []
+    if not cands:
+        raise RuntimeError("Gemini 응답이 비어 있습니다.")
+    parts = cands[0].get("content", {}).get("parts", [])
+    return "".join(p.get("text", "") for p in parts).strip()
+
+
+def _call_groq(api_key: str, messages: list, model: str) -> str:
+    url = "https://api.groq.com/openai/v1/chat/completions"
+    payload = {
+        "model": model,
+        "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages,
+        "temperature": 0.2,
+        "max_tokens": 1200,
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+            "User-Agent": "ResceneArchiveBot/1.0",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    choices = data.get("choices") or []
+    if not choices:
+        raise RuntimeError("Groq 응답이 비어 있습니다.")
+    return (choices[0].get("message", {}).get("content") or "").strip()
+
+
+def _call_llm_with_fallback(provider: str, user_key: str, messages: list) -> tuple[str, str]:
+    provider = (provider or "gemini").lower()
+    if provider == "groq":
+        key = user_key or SERVER_GROQ_KEY
+        if not key:
+            raise ValueError("Groq API 키가 설정되지 않았습니다. 본인 Groq API 키를 등록해 주세요.")
+        last_err = None
+        for m in GROQ_MODELS:
+            try:
+                return _call_groq(key, messages, m), f"groq/{m}"
+            except Exception as e:
+                last_err = e
+        raise RuntimeError(f"Groq 호출 실패: {last_err}")
+
+    # Default: gemini
+    key = user_key or SERVER_GEMINI_KEY
+    if not key:
+        if SERVER_GROQ_KEY and not user_key:
+            return _call_llm_with_fallback("groq", "", messages)
+        raise ValueError("Gemini API 키가 설정되지 않았습니다. 상단 설정에서 본인 Gemini 또는 Groq API 키를 등록해 주세요.")
+    last_err = None
+    for m in GEMINI_MODELS:
+        try:
+            return _call_gemini(key, messages, m), f"gemini/{m}"
+        except Exception as e:
+            last_err = e
+    raise RuntimeError(f"Gemini 호출 실패: {last_err}")
+
+
+def _parse_json_action(raw_text: str) -> dict:
+    txt = (raw_text or "").strip()
+    txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.IGNORECASE).strip()
+    try:
+        return json.loads(txt)
+    except Exception:
+        m = re.search(r"\{.*\}", txt, re.S)
+        if m:
+            try:
+                return json.loads(m.group(0))
+            except Exception:
+                pass
+    return {"action": "final", "answer": raw_text}
+
+
+def run_chatbot(question: str, provider: str = "gemini", user_api_key: str = "", client_ip: str = "unknown") -> dict:
+    q = (question or "").strip()
+    if len(q) < 2 or len(q) > 300:
+        return {"ok": False, "error": "질문은 2자 이상 300자 이하로 입력해 주세요."}
+
+    has_user_key = bool((user_api_key or "").strip())
+    allowed, remaining = check_and_consume_quota(client_ip, has_user_key)
+    if not allowed:
+        return {
+            "ok": False,
+            "error": f"오늘 무료 질문 한도({FREE_DAILY_LIMIT}회)를 모두 사용했습니다. 본인 Gemini 또는 Groq API 키를 등록하면 제한 없이 이용할 수 있습니다.",
+            "remaining_quota": 0,
+        }
+
+    now_str = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S (KST)")
+    messages = [{"role": "user", "content": f"[현재 시각: {now_str}]\n질문: {q}"}]
+    used_tools = []
+    used_model = ""
+
+    try:
+        for _ in range(3):
+            raw_reply, used_model = _call_llm_with_fallback(provider, (user_api_key or "").strip(), messages)
+            parsed = _parse_json_action(raw_reply)
+            action = parsed.get("action")
+
+            if action == "unrelated":
+                return {
+                    "ok": True,
+                    "answer": parsed.get("answer") or "리센느 및 센갤 아카이브와 관련된 질문만 답변할 수 있습니다.",
+                    "unrelated": True,
+                    "tools_used": used_tools,
+                    "model": used_model,
+                    "remaining_quota": remaining,
+                }
+
+            if action == "tool":
+                t_name = parsed.get("tool")
+                t_args = parsed.get("args") or {}
+                fn = TOOL_DISPATCH.get(t_name)
+                if not fn:
+                    tool_res = {"error": f"알 수 없는 도구: {t_name}"}
+                else:
+                    try:
+                        tool_res = fn(**t_args)
+                    except Exception as e:
+                        tool_res = {"error": str(e)}
+                used_tools.append(t_name)
+                messages.append({"role": "assistant", "content": raw_reply})
+                messages.append({
+                    "role": "user",
+                    "content": f"[도구 실행 결과 ({t_name})]\n{json.dumps(tool_res, ensure_ascii=False)}\n\n위 결과를 바탕으로 최종 답변 JSON을 작성하거나, 추가 조회가 필요하면 다른 도구를 호출하라.",
+                })
+                continue
+
+            return {
+                "ok": True,
+                "answer": parsed.get("answer") or raw_reply,
+                "tools_used": used_tools,
+                "model": used_model,
+                "remaining_quota": remaining,
+            }
+
+        # 3회 도구 호출 후 최종 정리 1회
+        messages.append({"role": "user", "content": "이제 지금까지 수집한 도구 결과를 바탕으로 최종 답변 JSON({\"action\":\"final\",\"answer\":\"...\"})을 작성하라."})
+        raw_reply, used_model = _call_llm_with_fallback(provider, (user_api_key or "").strip(), messages)
+        parsed = _parse_json_action(raw_reply)
+        return {
+            "ok": True,
+            "answer": parsed.get("answer") or raw_reply,
+            "tools_used": used_tools,
+            "model": used_model,
+            "remaining_quota": remaining,
+        }
+    except ValueError as ve:
+        return {"ok": False, "error": str(ve), "remaining_quota": remaining}
+    except Exception as e:
+        return {"ok": False, "error": f"챗봇 처리 중 오류가 발생했습니다: {e}", "remaining_quota": remaining}

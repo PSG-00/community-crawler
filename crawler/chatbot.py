@@ -100,6 +100,8 @@ SYSTEM_PROMPT = """너는 '리센느(RESCENE) 마이너 갤러리(센갤)' 아�
 - 조회 주의사항:
   * "멤버시를 여러 번 쓴 사람 / 누가 참여했는지"를 물으면 절대 title LIKE '%멤버시%'로 검색하지 말고 반드시 get_member_si_participants 도구를 호출하라.
   * "센갤 첫 번째 글 / 개설 첫 글"은 데뷔일(2024-03-26) 첫 글(#72)이 아니라 개설 첫 글 post_id=1(2024-03-05)이다. 반드시 get_post_content(1) 또는 run_readonly_sql로 직접 조회하라.
+  * "○○ 사건 / 논란 / 화제 떡밥 / 안 좋은 글"을 물으면 get_first_mentions가 아니라 반드시 **search_posts(keyword="○○", sort="replies", limit=25)**로 댓글 폭발 글을 먼저 조회하고, 핵심 글 1~2건은 **get_post_content(post_id)**로 실제 본문까지 읽어 정확히 파악하라.
+  * 복합 검색어로 0건이 나오면 바로 "없다"고 단정 짓지 말고, 핵심 단어 1개만으로 다시 search_posts(sort="replies", limit=25)를 호출해 교차 확인하라.
   * 사용자가 별명(예: 까엉, 미남, 조타, 까나리즈)으로 질문하면 위 매핑을 참고해 정확한 멤버명이나 별명으로 검색하라.
 
 [사용 가능한 도구]
@@ -371,14 +373,15 @@ def tool_get_posts_by_date(date: str, order: str = "first", limit: int = 5):
     }
 
 
-def tool_search_posts(keyword: str, sort: str = "recent", start_date: str = "", end_date: str = "", limit: int = 15):
+def tool_search_posts(keyword: str, sort: str = "recent", start_date: str = "", end_date: str = "", limit: int = 20):
     kw = (keyword or "").strip()
     if not kw:
         return {"error": "검색어가 비어 있습니다."}
-    limit = max(1, min(int(limit or 15), 30))
+    limit = max(1, min(int(limit or 20), 30))
+    terms = [t.strip() for t in re.split(r"\s+", kw) if t.strip()][:4]
 
     results = []
-    # 1) 히스토리 DB가 있으면 전체 기간 제목 검색(댓글/추천순/시간순 지원)
+    # 1) 히스토리 DB가 있으면 전체 기간 제목 검색(공백 기준 다중 단어 AND 매칭 + 댓글/추천순 지원)
     if _history_db_exists():
         order_map = {
             "oldest": "post_id ASC",
@@ -387,8 +390,8 @@ def tool_search_posts(keyword: str, sort: str = "recent", start_date: str = "", 
             "recent": "post_id DESC",
         }
         order_sql = order_map.get(sort, "post_id DESC")
-        wheres = ["title LIKE ?"]
-        params = [f"%{kw}%"]
+        wheres = ["title LIKE ?" for _ in terms]
+        params = [f"%{t}%" for t in terms]
         if start_date and re.match(r"^\d{4}-\d{2}-\d{2}$", start_date):
             wheres.append("created_at >= ?")
             params.append(f"{start_date} 00:00:00")
@@ -423,18 +426,22 @@ def tool_search_posts(keyword: str, sort: str = "recent", start_date: str = "", 
             })
         return {"source": "history_db", "keyword": kw, "count": len(results), "posts": results}
 
-    # 2) 히스토리 DB 없으면 PostgreSQL 90일 내 제목+본문 검색
+    # 2) 히스토리 DB 없으면 PostgreSQL 90일 내 제목+본문 다중 단어 AND 검색
     order_sql = "post_id ASC" if sort == "oldest" else "post_id DESC"
+    pg_wheres = ["(title ILIKE %s OR content ILIKE %s)" for _ in terms]
+    pg_params = []
+    for t in terms:
+        pg_params.extend([f"%{t}%", f"%{t}%"])
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(f"""
                 SELECT post_id, title, nickname, author_code, created_at
                 FROM dc_posts
                 WHERE gallery_id = 'rescene1' AND is_deleted = FALSE
-                  AND (title ILIKE %s OR content ILIKE %s)
+                  AND {' AND '.join(pg_wheres)}
                 ORDER BY {order_sql}
                 LIMIT %s
-            """, (f"%{kw}%", f"%{kw}%", limit))
+            """, tuple(pg_params + [limit]))
             rows = cur.fetchall()
     return {
         "source": "dc_posts (90일 내)",

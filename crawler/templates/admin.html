@@ -39,6 +39,10 @@
                     <span class="sm:hidden">돌아가기</span>
                 </a>
                 {% if is_authed %}
+                <button type="button" onclick="openAccessLogs()" class="bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-semibold px-2 sm:px-2.5 py-1.5 rounded-xl border border-slate-700 transition flex items-center gap-1 whitespace-nowrap cursor-pointer" title="관리자 접근 보안 로그">
+                    <i class="fa-solid fa-shield-halved text-[11px]"></i>
+                    <span class="hidden sm:inline">보안 로그</span>
+                </button>
                 <button type="button" onclick="logoutAdmin()" class="bg-rose-950/80 hover:bg-rose-900 text-rose-300 text-xs font-semibold px-2 sm:px-2.5 py-1.5 rounded-xl border border-rose-800/60 transition whitespace-nowrap">
                     로그아웃
                 </button>
@@ -1842,6 +1846,96 @@
             const modal = document.getElementById('authorProfileModal');
             if (modal) modal.classList.add('hidden');
         }
+
+        function closeAccessLogs() {
+            const modal = document.getElementById('accessLogsModal');
+            if (modal) modal.classList.add('hidden');
+        }
+
+        function parseDeviceLabel(ua) {
+            if (!ua) return '알 수 없음';
+            if (/iPhone|iPad/i.test(ua)) return '📱 iOS';
+            if (/Android/i.test(ua)) return '📱 Android';
+            if (/Windows/i.test(ua)) return '💻 Windows';
+            if (/Macintosh|Mac OS/i.test(ua)) return '💻 Mac';
+            if (/Linux/i.test(ua)) return '🐧 Linux';
+            return '🌐 기타';
+        }
+
+        async function openAccessLogs() {
+            const modal = document.getElementById('accessLogsModal');
+            const body = document.getElementById('accessLogsBody');
+            if (!modal || !body) return;
+            modal.classList.remove('hidden');
+            body.innerHTML = `<div class="py-10 text-center text-slate-400 text-sm"><i class="fa-solid fa-spinner fa-spin mr-1.5 text-indigo-500"></i>접근 보안 로그를 불러오는 중...</div>`;
+
+            try {
+                const res = await fetch('/api/admin/access-logs?limit=100');
+                if (!res.ok) throw new Error('Failed');
+                const data = await res.json();
+                const logs = data.logs || [];
+                const otherCnt = logs.filter(l => l.is_other_ip).length;
+                const failCnt = logs.filter(l => l.event_type === 'login_failed').length;
+
+                const evtBadge = (l) => {
+                    if (l.event_type === 'login_success') return `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">로그인 성공</span>`;
+                    if (l.event_type === 'login_failed') return `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-300">로그인 실패</span>`;
+                    if (l.is_authed) return `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">열람(인증)</span>`;
+                    return `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">열람(미인증)</span>`;
+                };
+
+                const rowsHtml = logs.map(l => {
+                    const ipCls = l.is_other_ip
+                        ? 'bg-amber-50 text-amber-800 border-amber-300'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+                    const ipTag = l.is_other_ip ? '타 IP' : '내 현재 IP';
+                    return `
+                    <div class="rounded-xl border ${l.event_type === 'login_failed' ? 'border-rose-300 bg-rose-50/40' : (l.is_other_ip ? 'border-amber-200 bg-amber-50/20' : 'border-slate-200 bg-white')} p-2.5 space-y-1">
+                        <div class="flex items-center justify-between gap-2 flex-wrap">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                                ${evtBadge(l)}
+                                <span class="font-mono text-xs font-bold text-slate-900">${escapeHtml(l.ip)}</span>
+                                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${ipCls}">${ipTag}</span>
+                                ${l.country ? `<span class="text-[10px] font-mono bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">${escapeHtml(l.country)}</span>` : ''}
+                            </div>
+                            <span class="text-[11px] font-mono text-slate-500">${escapeHtml(l.created_at)}</span>
+                        </div>
+                        <div class="text-[11px] text-slate-500 truncate" title="${escapeHtml(l.user_agent)}">
+                            <span class="font-semibold text-slate-700 mr-1">${parseDeviceLabel(l.user_agent)}</span>
+                            <span class="font-mono text-[10px]">${escapeHtml(l.user_agent)}</span>
+                        </div>
+                    </div>`;
+                }).join('') || `<div class="py-10 text-center text-slate-400 text-sm">기록된 접근 로그가 없습니다.</div>`;
+
+                body.innerHTML = `
+                    <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-200 mb-3">
+                        <div>
+                            <h3 class="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-1.5">
+                                <i class="fa-solid fa-shield-halved text-amber-500"></i>
+                                <span>관리자 접근 보안 로그</span>
+                            </h3>
+                            <p class="text-[11px] text-slate-500 font-mono mt-0.5">현재 내 IP: <b class="text-indigo-700">${escapeHtml(data.current_ip)}</b> ${data.current_country ? `(${escapeHtml(data.current_country)})` : ''}</p>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                            <button type="button" onclick="openAccessLogs()" class="text-xs px-2 py-1 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer" title="새로고침">
+                                <i class="fa-solid fa-rotate-right"></i>
+                            </button>
+                            <button type="button" onclick="closeAccessLogs()" class="text-slate-400 hover:text-slate-700 p-1 cursor-pointer">
+                                <i class="fa-solid fa-xmark text-lg"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap gap-2 mb-3 text-xs">
+                        <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold">최근 ${logs.length}건</span>
+                        <span class="px-2.5 py-1 rounded-lg ${otherCnt > 0 ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-emerald-50 text-emerald-700'} font-bold">타 IP 접근 ${otherCnt}건</span>
+                        <span class="px-2.5 py-1 rounded-lg ${failCnt > 0 ? 'bg-rose-100 text-rose-800 border border-rose-300' : 'bg-slate-100 text-slate-600'} font-bold">로그인 실패 ${failCnt}건</span>
+                    </div>
+                    <div class="space-y-1.5 max-h-[60vh] overflow-y-auto pr-1">${rowsHtml}</div>
+                `;
+            } catch (err) {
+                body.innerHTML = `<div class="py-10 text-center text-rose-500 text-sm">보안 로그를 불러오지 못했습니다.</div>`;
+            }
+        }
         </script>
 
     <!-- 검정색 토스트 알림 팝업 -->
@@ -1854,6 +1948,11 @@
     <!-- 작성자 영구 프로필 모달 -->
     <div id="authorProfileModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4" onclick="if (event.target === this) closeAuthorProfile()">
         <div id="authorProfileBody" class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-4 sm:p-5 max-h-[90vh] overflow-y-auto">
+        </div>
+    </div>
+    <!-- 관리자 접근 보안 로그 모달 -->
+    <div id="accessLogsModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4" onclick="if (event.target === this) closeAccessLogs()">
+        <div id="accessLogsBody" class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full p-4 sm:p-5 max-h-[90vh] overflow-y-auto">
         </div>
     </div>
 </body>

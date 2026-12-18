@@ -24,12 +24,14 @@ SERVER_GEMINI_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 SERVER_GROQ_KEY = os.getenv("GROQ_API_KEY", "").strip()
 FREE_DAILY_LIMIT = int(os.getenv("CHATBOT_FREE_DAILY_LIMIT", "10"))
 
-# 112만 건 히스토리 SQLite 경로 (있으면 과거 전수 검색/Read-Only SQL 활성화)
+# 112만 건 히스토리 SQLite 경로 (배포 시 지워지지 않는 /home/ubuntu/ 우선 탐색)
 _BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HISTORY_DB_PATH = os.getenv(
-    "HISTORY_DB_PATH",
+_CANDIDATE_HISTORY_DBS = [
+    os.getenv("HISTORY_DB_PATH", "").strip(),
+    "/home/ubuntu/rescene1_history.db",
     os.path.join(_BASE_DIR, "scratch", "rescene1_history.db"),
-)
+]
+HISTORY_DB_PATH = next((p for p in _CANDIDATE_HISTORY_DBS if p and os.path.exists(p)), _CANDIDATE_HISTORY_DBS[1])
 
 # IP별 일일 무료 사용량 (메모리 추적: {(ip, date_str): count})
 _IP_QUOTA = {}

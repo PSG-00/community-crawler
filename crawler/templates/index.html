@@ -1943,7 +1943,7 @@
                     <div class="flex items-center gap-2">
                         <i class="fa-solid fa-robot text-amber-300"></i>
                         <h3 class="text-sm sm:text-base font-extrabold truncate">센갤 아카이브 AI 챗봇</h3>
-                        <span id="chatQuotaBadge" class="text-[10px] font-mono bg-indigo-800 text-indigo-200 px-2 py-0.5 rounded-full">BYOK/무료</span>
+                        <span id="chatQuotaBadge" class="text-[10px] font-mono bg-indigo-800 text-indigo-200 px-2 py-0.5 rounded-full">BYOK</span>
                     </div>
                     <p class="text-[11px] text-indigo-300 truncate mt-0.5">아카이브 통계 · 작성자 랭킹 · 과거 글 · 사건 검색</p>
                 </div>
@@ -2008,6 +2008,9 @@
             const modal = document.getElementById('chatbotModal');
             if (modal) modal.classList.remove('hidden');
             loadChatSettings();
+            const savedKey = (localStorage.getItem('rescene_chat_api_key') || '').trim();
+            const panel = document.getElementById('chatSettingsPanel');
+            if (panel && !savedKey) panel.classList.remove('hidden');
             if (!chatConfigLoaded) {
                 chatConfigLoaded = true;
                 fetch('/api/chat/config').then(r => r.json()).then(cfg => {
@@ -2016,7 +2019,7 @@
                         const serverAvail = cfg.has_server_gemini || cfg.has_server_groq;
                         hint.innerText = serverAvail
                             ? `서버 무료 제공: IP당 일 ${cfg.free_daily_limit}회 · 과거 히스토리 DB: ${cfg.has_history_db ? '연결됨' : '90일+원문 모드'}`
-                            : '현재 서버 공용 키가 없어 본인 Gemini/Groq API 키 등록이 필요합니다.';
+                            : `본인 Gemini 또는 Groq API 키를 입력해 주세요. (과거 히스토리 DB: ${cfg.has_history_db ? '112만 건 연결됨' : '미연결 · 90일+원문 모드'})`;
                     }
                 }).catch(() => {});
             }

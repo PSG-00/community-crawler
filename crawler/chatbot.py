@@ -37,10 +37,15 @@ HISTORY_DB_PATH = next((p for p in _CANDIDATE_HISTORY_DBS if p and os.path.exist
 _IP_QUOTA = {}
 
 GEMINI_MODELS = [
-    "gemma-3-27b-it",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
     "gemini-2.5-flash-lite",
+    "gemma-4-31b-it",
+    "gemma-4-26b-it",
     "gemini-2.5-flash",
+    "gemini-3-flash",
 ]
+_GEMINI_DISCOVERED_MODELS = {"ts": 0.0, "models": []}
 GROQ_MODELS = [
     "openai/gpt-oss-20b",
     "llama-3.1-8b-instant",
@@ -465,29 +470,86 @@ TOOL_DISPATCH = {
 
 # ==================== LLM 호출 (Gemini / Groq) ====================
 
+def _discover_gemini_models(api_key: str) -> list[str]:
+    """사용자의 Gemini API 키에서 실제 generateContent를 지원하는 모델 목록을 자동 조회 (10분 캐시)"""
+    now_ts = time.time()
+    if _GEMINI_DISCOVERED_MODELS["models"] and (now_ts - _GEMINI_DISCOVERED_MODELS["ts"]) < 600:
+        return _GEMINI_DISCOVERED_MODELS["models"]
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}&pageSize=100"
+        with urllib.request.urlopen(url, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        avail = []
+        for m in data.get("models") or []:
+            methods = m.get("supportedGenerationMethods") or []
+            if "generateContent" not in methods:
+                continue
+            name = (m.get("name") or "").replace("models/", "")
+            if not name:
+                continue
+            if any(skip in name.lower() for skip in ("tts", "image", "embedding", "audio", "live", "lyria", "robotics", "computer-use", "deep-research")):
+                continue
+            avail.append(name)
+
+        # 우선순위: flash-lite > gemma-4 > flash > gemma > 기타
+        def _rank(n: str):
+            nl = n.lower()
+            if "flash-lite" in nl:
+                return (0, nl)
+            if "gemma-4" in nl:
+                return (1, nl)
+            if "flash" in nl:
+                return (2, nl)
+            if "gemma" in nl:
+                return (3, nl)
+            return (4, nl)
+
+        avail.sort(key=_rank)
+        if avail:
+            _GEMINI_DISCOVERED_MODELS["ts"] = now_ts
+            _GEMINI_DISCOVERED_MODELS["models"] = avail
+        return avail
+    except Exception:
+        return []
+
+
 def _call_gemini(api_key: str, messages: list, model: str) -> str:
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    is_gemma = "gemma" in model.lower()
     contents = []
-    for m in messages:
+    for idx, m in enumerate(messages):
         role = "model" if m["role"] == "assistant" else "user"
-        contents.append({"role": role, "parts": [{"text": m["content"]}]})
+        text = m["content"]
+        if is_gemma and idx == 0 and role == "user":
+            text = f"{SYSTEM_PROMPT}\n\n---\n{text}"
+        contents.append({"role": role, "parts": [{"text": text}]})
 
     payload = {
-        "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": contents,
         "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1200},
     }
+    if not is_gemma:
+        payload["system_instruction"] = {"parts": [{"text": SYSTEM_PROMPT}]}
+
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as he:
+        err_body = ""
+        try:
+            err_body = he.read().decode("utf-8", errors="ignore")[:200]
+        except Exception:
+            pass
+        raise RuntimeError(f"HTTP {he.code} ({model}): {err_body}") from he
     cands = data.get("candidates") or []
     if not cands:
-        raise RuntimeError("Gemini 응답이 비어 있습니다.")
+        raise RuntimeError(f"Gemini 응답이 비어 있습니다. ({model})")
     parts = cands[0].get("content", {}).get("parts", [])
     return "".join(p.get("text", "") for p in parts).strip()
 
@@ -538,8 +600,10 @@ def _call_llm_with_fallback(provider: str, user_key: str, messages: list) -> tup
         if SERVER_GROQ_KEY and not user_key:
             return _call_llm_with_fallback("groq", "", messages)
         raise ValueError("Gemini API 키가 설정되지 않았습니다. 상단 설정에서 본인 Gemini 또는 Groq API 키를 등록해 주세요.")
+    discovered = _discover_gemini_models(key)
+    candidates = discovered[:6] if discovered else GEMINI_MODELS
     last_err = None
-    for m in GEMINI_MODELS:
+    for m in candidates:
         try:
             return _call_gemini(key, messages, m), f"gemini/{m}"
         except Exception as e:

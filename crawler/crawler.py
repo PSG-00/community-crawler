@@ -1,3 +1,5 @@
+import os
+import sqlite3
 import urllib.request
 import re
 import html
@@ -15,6 +17,108 @@ UA_M = 'Mozilla/5.0 (Linux; Android 13; SM-G981B) AppleWebKit/537.36 (KHTML, lik
 
 GALLERY_ID = "rescene1"
 DAYS_RETENTION = 90
+
+_BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_CANDIDATE_HISTORY_DBS = [
+    os.getenv("HISTORY_DB_PATH", "").strip(),
+    "/home/ubuntu/rescene1_history.db",
+    os.path.join(_BASE_DIR, "scratch", "rescene1_history.db"),
+]
+HISTORY_DB_PATH = next((p for p in _CANDIDATE_HISTORY_DBS if p and os.path.exists(p)), _CANDIDATE_HISTORY_DBS[1])
+_HISTORY_DB_LOCK = threading.Lock()
+_HISTORY_WAL_INIT = False
+
+
+def _open_history_db_rw():
+    global _HISTORY_WAL_INIT
+    if not HISTORY_DB_PATH or not os.path.exists(HISTORY_DB_PATH):
+        return None
+    conn = sqlite3.connect(HISTORY_DB_PATH, timeout=10.0)
+    conn.execute("PRAGMA busy_timeout = 5000;")
+    if not _HISTORY_WAL_INIT:
+        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA synchronous = NORMAL;")
+        _HISTORY_WAL_INIT = True
+    return conn
+
+
+def sync_records_to_history_db(rows) -> tuple[bool, int]:
+    """(post_id, title, nickname, author_code, created_at) 목록을 히스토리 SQLite DB에 INSERT OR IGNORE"""
+    if not rows:
+        return True, 0
+    with _HISTORY_DB_LOCK:
+        sconn = None
+        try:
+            sconn = _open_history_db_rw()
+            if sconn is None:
+                return True, 0
+            payload = []
+            for pid, title, nick, acode, created_at in rows:
+                dt_str = created_at.strftime("%Y-%m-%d %H:%M:%S") if hasattr(created_at, "strftime") else str(created_at or "")
+                payload.append((int(pid), str(title or ""), str(nick or ""), str(acode or ""), dt_str))
+            before = sconn.total_changes
+            sconn.executemany(
+                """
+                INSERT OR IGNORE INTO posts
+                    (post_id, title, nickname, author_code, created_at, reply_count, view_count, recommend_count)
+                VALUES (?, ?, ?, ?, ?, 0, 0, 0)
+                """,
+                payload,
+            )
+            sconn.commit()
+            return True, max(0, sconn.total_changes - before)
+        except Exception as e:
+            log("히스토리", f"⚠️ SQLite 동기화 실패: {e}")
+            return False, 0
+        finally:
+            if sconn is not None:
+                sconn.close()
+
+
+def sync_history_db_gap_from_pg():
+    """크롤러 시작 시 히스토리 SQLite DB 마지막 글 이후부터 현재 dc_posts까지의 공백을 일괄 동기화"""
+    if not HISTORY_DB_PATH or not os.path.exists(HISTORY_DB_PATH):
+        return
+    try:
+        with _HISTORY_DB_LOCK:
+            sconn = _open_history_db_rw()
+            if sconn is None:
+                return
+            try:
+                max_hist_id = int(sconn.execute("SELECT COALESCE(MAX(post_id), 0) FROM posts").fetchone()[0] or 0)
+            finally:
+                sconn.close()
+
+        total_synced = 0
+        cursor_id = max_hist_id
+        while True:
+            with get_db() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT post_id, title, nickname, author_code, created_at
+                        FROM dc_posts
+                        WHERE gallery_id = %s AND is_deleted = FALSE AND post_id > %s
+                        ORDER BY post_id ASC
+                        LIMIT 5000
+                        """,
+                        (GALLERY_ID, cursor_id),
+                    )
+                    batch = cur.fetchall()
+            if not batch:
+                break
+            ok, added = sync_records_to_history_db(batch)
+            if not ok:
+                break
+            total_synced += added
+            cursor_id = int(batch[-1][0])
+            if len(batch) < 5000:
+                break
+
+        if total_synced > 0:
+            log("히스토리", f"📚 히스토리 DB 초기 갭 동기화 완료: +{total_synced}건 (최신 #{cursor_id})")
+    except Exception as e:
+        log("히스토리", f"⚠️ 초기 갭 동기화 오류: {e}")
 
 def log(tag, msg):
     now_str = datetime.now(KST).strftime('%H:%M:%S')
@@ -263,6 +367,9 @@ def metadata_backfill_worker():
     consecutive_empty = 0
     total_saved = 0
 
+    # 시작 시 히스토리 SQLite DB와 dc_posts 간 공백 일괄 동기화
+    sync_history_db_gap_from_pg()
+
     while True:
         try:
             posts = parse_list_page(GALLERY_ID, page=page)
@@ -302,6 +409,9 @@ def metadata_backfill_worker():
 def content_fill_worker():
     log("본문워커", "🛠️ 본문(Content) 고속 멀티스레드 보충 워커 시작 (워커 수: 10개)")
     total_filled = 0
+
+    # 시작 시 히스토리 SQLite DB와 dc_posts 간 공백 일괄 동기화
+    sync_history_db_gap_from_pg()
 
     while True:
         try:
@@ -366,6 +476,9 @@ def realtime_worker():
         log("실시간", f"초기 글 번호 조회 실패: {e}")
         last_seen_id = None
 
+    # 시작 시 히스토리 SQLite DB와 dc_posts 간 공백 일괄 동기화
+    sync_history_db_gap_from_pg()
+
     while True:
         try:
             # 기본 1페이지부터 시작하되, 직전 수집 시점 글 번호(last_seen_id)와 갭이 생기면 2, 3페이지로 동적 확장
@@ -426,18 +539,42 @@ def realtime_worker():
                 saved = save_metadata_batch(records_to_insert)
                 if saved > 0:
                     log("실시간", f"⚡ 최신 글 {saved}건 즉시 본문 포함 색인 완료!")
+                # 히스토리 SQLite DB에도 메타데이터 실시간 미러링 (공백 방지)
+                sync_records_to_history_db([(p[0], p[2], p[4], p[5], p[6]) for p in new_posts])
 
-            # 매일 새벽 90일 롤링 삭제
+            # 매일 새벽 90일 롤링 삭제 (삭제 전 히스토리 DB 누락분 안전 백업)
             today = datetime.now(KST).date()
             if last_cleanup != today:
+                sync_ok = True
+                archived_before_del = 0
                 with get_db() as conn:
                     with conn.cursor() as cur:
-                        cur.execute("DELETE FROM dc_posts WHERE created_at < NOW() - INTERVAL '90 days'")
-                        deleted = cur.rowcount
-                    conn.commit()
-                if deleted > 0:
-                    log("청소", f"🧹 90일 지난 글 {deleted}건 삭제 완료")
-                last_cleanup = today
+                        cur.execute(
+                            """
+                            SELECT post_id, title, nickname, author_code, created_at
+                            FROM dc_posts
+                            WHERE gallery_id = %s AND is_deleted = FALSE
+                              AND created_at < NOW() - INTERVAL '90 days'
+                            """,
+                            (GALLERY_ID,),
+                        )
+                        expiring_rows = cur.fetchall()
+                if expiring_rows:
+                    sync_ok, archived_before_del = sync_records_to_history_db(expiring_rows)
+                    if archived_before_del > 0:
+                        log("히스토리", f"📦 90일 경과 글 삭제 전 히스토리 DB 이관 완료: +{archived_before_del}건")
+
+                if sync_ok:
+                    with get_db() as conn:
+                        with conn.cursor() as cur:
+                            cur.execute("DELETE FROM dc_posts WHERE created_at < NOW() - INTERVAL '90 days'")
+                            deleted = cur.rowcount
+                        conn.commit()
+                    if deleted > 0:
+                        log("청소", f"🧹 90일 지난 글 {deleted}건 삭제 완료")
+                    last_cleanup = today
+                else:
+                    log("청소", "⚠️ 히스토리 DB 이관 실패로 오늘 90일 삭제를 보류합니다 (데이터 유실 방지)")
 
         except Exception as e:
             log("실시간", f"에러: {e}")
@@ -488,7 +625,10 @@ def run_deep_audit(days=7):
         total_scanned = 0
 
         try:
-            while True:
+            # 시작 시 히스토리 SQLite DB와 dc_posts 간 공백 일괄 동기화
+    sync_history_db_gap_from_pg()
+
+    while True:
                 posts = parse_list_page(GALLERY_ID, page=page)
                 if not posts:
                     consecutive_empty += 1

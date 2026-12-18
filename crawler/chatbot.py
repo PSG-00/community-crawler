@@ -62,9 +62,20 @@ SYSTEM_PROMPT = """너는 '리센느(RESCENE) 마이너 갤러리(센갤)' 아�
 3. 충분한 데이터를 얻었거나, 아카이브 조회 없이도 답할 수 있는 리센느 일반 질문이면 최종 답변을 반환하라:
    {"action": "final", "answer": "최종 답변(마크다운 가능, 글번호는 #12345 형태로 표기)"}
 
+[센갤 도메인 필수 지식]
+- '멤버시·데뷔시'는 '멤버시'라는 단어를 쓰는 게 아니라, 각 멤버의 기념 시각 1분 동안 제목에 '시'(또는 'ㅅㅣ')를 넣어 축하 글을 올리는 문화다:
+  * 데뷔시(debut): 03:26 / 15:26
+  * 원이시(woni): 05:25 / 17:25
+  * 메이시(may): 08:19 / 20:19
+  * 리브시(liv): 10:11 / 22:11
+  * 제나시(zena): 11:27 / 23:27
+  * 미나미시(minami): 11:29 / 23:29
+- 따라서 "멤버시를 여러 번 쓴 사람 / 누가 참여했는지"를 물으면 절대 title LIKE '%멤버시%'로 검색하지 말고 반드시 get_member_si_participants 도구를 호출하라.
+- "센갤 첫 번째 글 / 개설 첫 글"은 데뷔일(2024-03-26) 첫 글이 아니라 post_id=1(2024-03-05)이다. 반드시 get_post_content(1) 또는 run_readonly_sql("SELECT post_id, created_at, nickname, author_code, title FROM posts ORDER BY post_id ASC LIMIT 3")로 직접 조회하라.
+
 [사용 가능한 도구]
 - get_top_authors(scope, kind, limit): 작성자 글 수 랭킹 조회.
-  * scope: "today" | "yesterday" | "7d" | "30d" | "90d" | "all_time"
+  * scope: "today" | "yesterday" | "7d" | "30d" | "90d" | "all_time" | "YYYY-MM-DD"
   * kind: "fixed"(고닉만) | "ip"(유동만) | "all"(전체)
   * limit: 1~50 (기본 10, top30 요청 시 30)
 - get_posts_by_date(date, order, limit): 특정 날짜(YYYY-MM-DD) 게시글 조회.
@@ -75,6 +86,10 @@ SYSTEM_PROMPT = """너는 '리센느(RESCENE) 마이너 갤러리(센갤)' 아�
   * start_date, end_date: 선택 (YYYY-MM-DD)
 - get_post_content(post_id): 특정 글 번호(#post_id)의 제목·작성자·날짜·본문 원문 조회.
 - get_member_si_stats(date): 특정 날짜(YYYY-MM-DD, 생략 시 오늘)의 멤버시·데뷔시 현황.
+- get_member_si_participants(date, slot_key, min_count, limit): 특정 날짜(YYYY-MM-DD) 멤버시/데뷔시 참여자 목록 및 참여 횟수 조회(여러 번 쓴 사람 찾기용).
+  * slot_key: "all"(6개 전체 합산) | "debut" | "woni" | "may" | "liv" | "zena" | "minami"
+  * min_count: 최소 참여 횟수 (기본 1, "여러 번 쓴 사람"이면 2)
+  * limit: 1~30
 - get_gallery_summary(days): 갤러리 일별 통계 및 현재 상주 인원(10분/30분/1시간).
 - run_readonly_sql(sql): 위 도구로 해결 안 되는 복합/특수 조건 질문용 읽기 전용 SQLite 쿼리(테이블: posts(post_id, title, nickname, author_code, created_at, reply_count, view_count, recommend_count)). 반드시 SELECT 문만 작성하고 LIMIT 30 이하를 포함하라.
 
@@ -422,6 +437,77 @@ def tool_get_member_si_stats(date: str = ""):
     return data["daily"][0] if data.get("daily") else {}
 
 
+def tool_get_member_si_participants(date: str = "", slot_key: str = "all", min_count: int = 1, limit: int = 20):
+    from app import MEMBER_SI_SLOTS
+    now_kst = datetime.now(KST).replace(tzinfo=None)
+    if date and re.match(r"^\d{4}-\d{2}-\d{2}$", str(date).strip()):
+        target_date = datetime.strptime(date.strip(), "%Y-%m-%d").date()
+    else:
+        target_date = now_kst.date()
+
+    min_count = max(1, int(min_count or 1))
+    limit = max(1, min(int(limit or 20), 30))
+    start_dt = datetime.combine(target_date, datetime.min.time())
+    end_dt = start_dt + timedelta(days=1)
+
+    slot = next((s for s in MEMBER_SI_SLOTS if s["key"] == slot_key), None)
+    if slot:
+        am_h, am_m = slot["am"]
+        pm_h, pm_m = slot["pm"]
+        time_cond = "((EXTRACT(HOUR FROM created_at)::int = %s AND EXTRACT(MINUTE FROM created_at)::int = %s) OR (EXTRACT(HOUR FROM created_at)::int = %s AND EXTRACT(MINUTE FROM created_at)::int = %s))"
+        time_params = [am_h, am_m, pm_h, pm_m]
+        slot_label = slot["name"]
+    else:
+        time_cond = """(
+            (EXTRACT(HOUR FROM created_at)::int IN (3, 15) AND EXTRACT(MINUTE FROM created_at)::int = 26) OR
+            (EXTRACT(HOUR FROM created_at)::int IN (5, 17) AND EXTRACT(MINUTE FROM created_at)::int = 25) OR
+            (EXTRACT(HOUR FROM created_at)::int IN (8, 20) AND EXTRACT(MINUTE FROM created_at)::int = 19) OR
+            (EXTRACT(HOUR FROM created_at)::int IN (10, 22) AND EXTRACT(MINUTE FROM created_at)::int = 11) OR
+            (EXTRACT(HOUR FROM created_at)::int IN (11, 23) AND EXTRACT(MINUTE FROM created_at)::int IN (27, 29))
+        )"""
+        time_params = []
+        slot_label = "전체 멤버시·데뷔시"
+
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"""
+                SELECT
+                    COALESCE(NULLIF(author_code, ''), '') AS acode,
+                    COALESCE((ARRAY_AGG(nickname ORDER BY created_at DESC, post_id DESC))[1], 'ㅇㅇ') AS nick,
+                    COUNT(*) AS total_cnt,
+                    COUNT(DISTINCT (EXTRACT(HOUR FROM created_at)::int * 100 + EXTRACT(MINUTE FROM created_at)::int)) AS distinct_slots
+                FROM dc_posts
+                WHERE gallery_id = 'rescene1'
+                  AND is_deleted = FALSE
+                  AND created_at >= %s
+                  AND created_at < %s
+                  AND title ~ '(시|ㅅ\\s*ㅣ)'
+                  AND {time_cond}
+                GROUP BY COALESCE(NULLIF(author_code, ''), ''),
+                         CASE WHEN COALESCE(NULLIF(author_code, ''), '') = '' THEN nickname ELSE '' END
+                HAVING COUNT(*) >= %s
+                ORDER BY total_cnt DESC, nick ASC
+                LIMIT %s
+            """, tuple([start_dt, end_dt] + time_params + [min_count, limit]))
+            rows = cur.fetchall()
+
+    return {
+        "date": target_date.strftime("%Y-%m-%d"),
+        "slot": slot_label,
+        "min_count": min_count,
+        "participants": [
+            {
+                "author_code": r[0],
+                "nickname": r[1] or "ㅇㅇ",
+                "total_count": r[2],
+                "distinct_time_slots": r[3],
+                "duplicate_extra_posts": max(0, r[2] - r[3]),
+            }
+            for r in rows
+        ],
+    }
+
+
 def tool_get_gallery_summary(days: int = 7):
     from app import api_archive_stats
     days = max(7, min(int(days or 7), 90))
@@ -463,6 +549,7 @@ TOOL_DISPATCH = {
     "search_posts": tool_search_posts,
     "get_post_content": tool_get_post_content,
     "get_member_si_stats": tool_get_member_si_stats,
+    "get_member_si_participants": tool_get_member_si_participants,
     "get_gallery_summary": tool_get_gallery_summary,
     "run_readonly_sql": tool_run_readonly_sql,
 }
@@ -626,7 +713,13 @@ def _parse_json_action(raw_text: str) -> dict:
     return {"action": "final", "answer": raw_text}
 
 
-def run_chatbot(question: str, provider: str = "gemini", user_api_key: str = "", client_ip: str = "unknown") -> dict:
+def run_chatbot(
+    question: str,
+    provider: str = "gemini",
+    user_api_key: str = "",
+    client_ip: str = "unknown",
+    history: list = None,
+) -> dict:
     q = (question or "").strip()
     if len(q) < 2 or len(q) > 300:
         return {"ok": False, "error": "질문은 2자 이상 300자 이하로 입력해 주세요."}
@@ -641,7 +734,17 @@ def run_chatbot(question: str, provider: str = "gemini", user_api_key: str = "",
         }
 
     now_str = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S (KST)")
-    messages = [{"role": "user", "content": f"[현재 시각: {now_str}]\n질문: {q}"}]
+    messages = []
+    # 최근 대화 맥락 최대 6개 메시지(3턴) 포함
+    if isinstance(history, list):
+        for h in history[-6:]:
+            if not isinstance(h, dict):
+                continue
+            role = h.get("role")
+            content = str(h.get("content") or "").strip()[:800]
+            if role in ("user", "assistant") and content:
+                messages.append({"role": role, "content": content})
+    messages.append({"role": "user", "content": f"[현재 시각: {now_str}]\n질문: {q}"})
     used_tools = []
     used_model = ""
 

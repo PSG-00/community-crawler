@@ -844,12 +844,14 @@ async def api_chat(request: Request):
     question = (body.get("question") or "").strip()
     provider = (body.get("provider") or "gemini").strip().lower()
     user_api_key = (body.get("api_key") or "").strip()
+    history = body.get("history") if isinstance(body.get("history"), list) else []
     ip, _ = _extract_client_ip(request)
     result = run_chatbot(
         question=question,
         provider=provider,
         user_api_key=user_api_key,
         client_ip=ip,
+        history=history,
     )
     status_code = 200 if result.get("ok") else 400
     return JSONResponse(result, status_code=status_code)

@@ -1948,6 +1948,9 @@
                     <p class="text-[11px] text-indigo-300 truncate mt-0.5">아카이브 통계 · 작성자 랭킹 · 과거 글 · 사건 검색</p>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" onclick="resetChatHistory()" class="text-xs bg-indigo-900 hover:bg-indigo-800 text-indigo-200 px-2 py-1 rounded-lg cursor-pointer transition" title="대화 초기화">
+                        <i class="fa-solid fa-rotate-left text-[10px]"></i>
+                    </button>
                     <button type="button" onclick="toggleChatSettings()" class="text-xs bg-indigo-800 hover:bg-indigo-700 text-indigo-100 px-2.5 py-1 rounded-lg cursor-pointer transition" title="API 키 설정">
                         <i class="fa-solid fa-key mr-1 text-[10px]"></i>키 설정
                     </button>
@@ -2003,6 +2006,15 @@
 
     <script>
         let chatConfigLoaded = false;
+        let chatHistory = [];
+
+        function resetChatHistory() {
+            chatHistory = [];
+            const box = document.getElementById('chatMessages');
+            if (box) {
+                box.innerHTML = `<div class="bg-white border border-slate-200 rounded-2xl rounded-tl-sm p-3 text-xs sm:text-sm text-slate-700 shadow-2xs max-w-[90%]">대화가 초기화되었습니다. 새로운 질문을 입력해 주세요!</div>`;
+            }
+        }
 
         function openChatbotModal() {
             const modal = document.getElementById('chatbotModal');
@@ -2105,13 +2117,22 @@
                 const resp = await fetch('/api/chat', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ question: q, provider: provider, api_key: apiKey })
+                    body: JSON.stringify({
+                        question: q,
+                        provider: provider,
+                        api_key: apiKey,
+                        history: chatHistory.slice(-6)
+                    })
                 });
                 const data = await resp.json();
                 if (!resp.ok || !data.ok) {
                     loadingDiv.className = 'bg-rose-50 border border-rose-200 rounded-2xl rounded-tl-sm p-3 text-xs text-rose-700 max-w-[90%]';
                     loadingDiv.innerText = data.error || '요청을 처리하지 못했습니다.';
                 } else {
+                    chatHistory.push({ role: 'user', content: q });
+                    chatHistory.push({ role: 'assistant', content: data.answer || '' });
+                    if (chatHistory.length > 10) chatHistory = chatHistory.slice(-10);
+
                     const metaHtml = (data.tools_used && data.tools_used.length)
                         ? `<div class="text-[10px] font-mono text-slate-400 mt-1.5 pt-1.5 border-t border-slate-100">🔍 조회: ${data.tools_used.join(' → ')}</div>`
                         : '';

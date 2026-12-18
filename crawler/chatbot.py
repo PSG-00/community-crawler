@@ -62,6 +62,13 @@ SYSTEM_PROMPT = """너는 '리센느(RESCENE) 마이너 갤러리(센갤)' 아�
 3. 충분한 데이터를 얻었거나, 아카이브 조회 없이도 답할 수 있는 리센느 일반 질문이면 최종 답변을 반환하라:
    {"action": "final", "answer": "최종 답변(마크다운 가능, 글번호는 #12345 형태로 표기)"}
 
+[아카이브 데이터 범위 및 한계 (반드시 정직하게 안내할 것)]
+- 수집하는 데이터: 게시글(글번호, 제목, 최근 90일 본문, 작성자 닉네임·식별코드, 작성시각, 히스토리 DB의 게시글별 댓글수·조회수·추천수).
+- 수집하지 않는 데이터: **개별 댓글 작성자(누가 댓글을 몇 개 달았는지)**, **글댓합(글+댓글 합산 랭킹)**, 이미지 속 내용.
+- 사용자가 "글댓합", "댓글 랭킹", "댓글 많이 단 사람" 등 수집하지 않는 항목을 물으면, 절대 모른 척 게시글 랭킹만 툭 던지지 말고 **반드시 "현재 아카이브는 개별 댓글 작성자 데이터를 수집하지 않아 글댓합/댓글 랭킹은 집계가 불가능합니다. 대신 게시글 작성 수 기준 랭킹을 안내해 드립니다."처럼 한계를 먼저 명확히 설명**한 뒤 대체 정보를 제공하라.
+- 특정 기간 데이터가 0건이면 "활동이 없었다"고 단정 짓지 말고, 조회된 DB 범위(90일 DB vs 전체 히스토리 DB)와 조건을 함께 설명하라.
+- 답변은 불친절하게 단답형으로 끝내지 말고, 기준 날짜·대상(고닉/전체)·출처 글번호(#12345)를 깔끔하고 구체적으로 정리하라.
+
 [센갤 도메인 필수 지식]
 - '멤버시·데뷔시'는 '멤버시'라는 단어를 쓰는 게 아니라, 각 멤버의 기념 시각 1분 동안 제목에 '시'(또는 'ㅅㅣ')를 넣어 축하 글을 올리는 문화다:
   * 데뷔시(debut): 03:26 / 15:26
@@ -147,6 +154,49 @@ def tool_get_top_authors(scope: str = "90d", kind: str = "fixed", limit: int = 1
         kind_filter = " AND author_code !~ '^\\d+\\.\\d+'"
     elif kind == "ip":
         kind_filter = " AND author_code ~ '^\\d+\\.\\d+'"
+
+    # 90일 이전 과거 날짜(YYYY-MM-DD)는 PostgreSQL이 아닌 112만 건 히스토리 SQLite DB에서 조회
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", str(scope)):
+        d_start = datetime.strptime(scope, "%Y-%m-%d")
+        cutoff_90d = now_kst - timedelta(days=88)
+        if d_start < cutoff_90d:
+            if not _history_db_exists():
+                return {"error": f"{scope}는 90일 이전 과거 날짜이며 히스토리 DB가 연결되어 있지 않습니다."}
+            sconn = _open_readonly_history()
+            try:
+                rows = sconn.execute(
+                    """
+                    SELECT author_code, nickname, COUNT(*) AS cnt
+                    FROM posts
+                    WHERE created_at >= ? AND created_at <= ?
+                      AND author_code != ''
+                    GROUP BY author_code
+                    ORDER BY cnt DESC
+                    LIMIT 100
+                    """,
+                    (f"{scope} 00:00:00", f"{scope} 23:59:59"),
+                ).fetchall()
+            finally:
+                sconn.close()
+            filtered = []
+            for acode, nick, cnt in rows:
+                is_ip = bool(re.match(r"^\d+\.\d+", acode or ""))
+                if kind == "fixed" and is_ip:
+                    continue
+                if kind == "ip" and not is_ip:
+                    continue
+                filtered.append((acode, nick, cnt))
+                if len(filtered) >= limit:
+                    break
+            return {
+                "source": "history_db (전체 히스토리 DB)",
+                "scope": scope,
+                "kind": kind,
+                "authors": [
+                    {"rank": i, "author_code": r[0], "nickname": r[1] or "ㅇㅇ", "post_count": r[2]}
+                    for i, r in enumerate(filtered, 1)
+                ],
+            }
 
     with get_db() as conn:
         with conn.cursor() as cur:
@@ -271,11 +321,11 @@ def tool_get_posts_by_date(date: str, order: str = "first", limit: int = 5):
             f"""
             SELECT post_id, title, nickname, author_code, created_at, reply_count, recommend_count
             FROM posts
-            WHERE created_at LIKE ?
+            WHERE created_at >= ? AND created_at <= ?
             ORDER BY {order_sql}
             LIMIT ?
             """,
-            (f"{date}%", limit),
+            (f"{date} 00:00:00", f"{date} 23:59:59", limit),
         ).fetchall()
     finally:
         sconn.close()

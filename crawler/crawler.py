@@ -367,9 +367,6 @@ def metadata_backfill_worker():
     consecutive_empty = 0
     total_saved = 0
 
-    # 시작 시 히스토리 SQLite DB와 dc_posts 간 공백 일괄 동기화
-    sync_history_db_gap_from_pg()
-
     while True:
         try:
             posts = parse_list_page(GALLERY_ID, page=page)
@@ -409,9 +406,6 @@ def metadata_backfill_worker():
 def content_fill_worker():
     log("본문워커", "🛠️ 본문(Content) 고속 멀티스레드 보충 워커 시작 (워커 수: 10개)")
     total_filled = 0
-
-    # 시작 시 히스토리 SQLite DB와 dc_posts 간 공백 일괄 동기화
-    sync_history_db_gap_from_pg()
 
     while True:
         try:
@@ -625,10 +619,7 @@ def run_deep_audit(days=7):
         total_scanned = 0
 
         try:
-            # 시작 시 히스토리 SQLite DB와 dc_posts 간 공백 일괄 동기화
-    sync_history_db_gap_from_pg()
-
-    while True:
+            while True:
                 posts = parse_list_page(GALLERY_ID, page=page)
                 if not posts:
                     consecutive_empty += 1

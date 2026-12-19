@@ -27,11 +27,13 @@ templates = Jinja2Templates(directory="templates")
 UA_PC = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 UA_M = 'Mozilla/5.0 (Linux; Android 13; SM-G981B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'
 
-ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "remine0326")
-ADMIN_TOKEN = hashlib.sha256(f"rescene_admin_{ADMIN_PASSWORD}".encode()).hexdigest()
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "").strip()
+ADMIN_TOKEN = hashlib.sha256(f"rescene_admin_{ADMIN_PASSWORD}".encode()).hexdigest() if ADMIN_PASSWORD else ""
 
 
 def verify_admin(request: Request) -> bool:
+    if not ADMIN_PASSWORD or not ADMIN_TOKEN:
+        return False
     cookie_token = request.cookies.get("admin_auth", "")
     header_pw = request.headers.get("X-Admin-Password", "")
     return cookie_token == ADMIN_TOKEN or header_pw == ADMIN_PASSWORD
@@ -1182,7 +1184,7 @@ def admin_page(request: Request):
 async def admin_login(request: Request):
     body = await request.json()
     pw = (body.get("password") or "").strip()
-    if pw != ADMIN_PASSWORD:
+    if not ADMIN_PASSWORD or pw != ADMIN_PASSWORD:
         record_admin_access(request, event_type="login_failed", is_authed=False)
         return JSONResponse({"success": False, "message": "비밀번호가 일치하지 않습니다."}, status_code=401)
     record_admin_access(request, event_type="login_success", is_authed=True)

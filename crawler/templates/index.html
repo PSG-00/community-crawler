@@ -2010,6 +2010,7 @@
 
     <script>
         let chatConfigLoaded = false;
+        let chatServerHasFreeKey = false;
         let chatHistory = [];
 
         function resetChatHistory() {
@@ -2031,8 +2032,9 @@
                 chatConfigLoaded = true;
                 fetch('/api/chat/config').then(r => r.json()).then(cfg => {
                     const hint = document.getElementById('chatConfigHint');
+                    const serverAvail = Boolean(cfg.has_server_gemini || cfg.has_server_groq);
+                    chatServerHasFreeKey = serverAvail;
                     if (hint) {
-                        const serverAvail = cfg.has_server_gemini || cfg.has_server_groq;
                         hint.innerText = serverAvail
                             ? `서버 무료 제공: IP당 일 ${cfg.free_daily_limit}회 · 과거 히스토리 DB: ${cfg.has_history_db ? '연결됨' : '90일+원문 모드'}`
                             : `본인 Gemini 또는 Groq API 키를 입력해 주세요. (과거 히스토리 DB: ${cfg.has_history_db ? '112만 건 연결됨' : '미연결 · 90일+원문 모드'})`;
@@ -2180,6 +2182,26 @@
                 return;
             }
 
+            const provider = localStorage.getItem('rescene_chat_provider') || 'gemini';
+            const apiKey = (localStorage.getItem('rescene_chat_api_key') || '').trim();
+            if (!apiKey && !chatServerHasFreeKey) {
+                const panel = document.getElementById('chatSettingsPanel');
+                if (panel) panel.classList.remove('hidden');
+                renderChatKeyGuide(true);
+                document.getElementById('chatApiKeyInput')?.focus();
+                let guideBubble = document.getElementById('chatMissingKeyNotice');
+                if (!guideBubble) {
+                    guideBubble = document.createElement('div');
+                    guideBubble.id = 'chatMissingKeyNotice';
+                    guideBubble.className = 'bg-indigo-50 border border-indigo-200 rounded-2xl rounded-tl-sm p-3 text-xs text-indigo-800 max-w-[92%] leading-relaxed';
+                    guideBubble.innerHTML = '🔑 <b>API 키가 아직 등록되지 않았습니다.</b><br>위 <b>키 설정</b>의 1분 발급 안내에 따라 무료 Gemini 또는 Groq API 키를 붙여넣으신 뒤 다시 전송해 주세요. (입력하신 질문은 그대로 유지됩니다)';
+                    box.appendChild(guideBubble);
+                }
+                box.scrollTop = box.scrollHeight;
+                return;
+            }
+            document.getElementById('chatMissingKeyNotice')?.remove();
+
             const userDiv = document.createElement('div');
             userDiv.className = 'flex justify-end';
             userDiv.innerHTML = `<div class="bg-indigo-600 text-white rounded-2xl rounded-tr-sm px-3.5 py-2 text-xs sm:text-sm max-w-[85%] break-words shadow-2xs"></div>`;
@@ -2196,8 +2218,6 @@
             if (btn) btn.disabled = true;
 
             try {
-                const provider = localStorage.getItem('rescene_chat_provider') || 'gemini';
-                const apiKey = localStorage.getItem('rescene_chat_api_key') || '';
                 const resp = await fetch('/api/chat', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -2210,8 +2230,16 @@
                 });
                 const data = await resp.json();
                 if (!resp.ok || !data.ok) {
-                    loadingDiv.className = 'bg-rose-50 border border-rose-200 rounded-2xl rounded-tl-sm p-3 text-xs text-rose-700 max-w-[90%]';
-                    loadingDiv.innerText = data.error || '요청을 처리하지 못했습니다.';
+                    const errTxt = String(data.error || '요청을 처리하지 못했습니다.');
+                    loadingDiv.className = 'bg-rose-50 border border-rose-200 rounded-2xl rounded-tl-sm p-3 text-xs text-rose-700 max-w-[90%] leading-relaxed';
+                    if (/API 키|API_KEY_INVALID|HTTP 401|HTTP 403|401|403/i.test(errTxt)) {
+                        loadingDiv.innerText = '🔑 등록된 API 키가 유효하지 않거나 만료되었습니다. 상단 키 설정에서 키를 다시 확인해 주세요.';
+                        const panel = document.getElementById('chatSettingsPanel');
+                        if (panel) panel.classList.remove('hidden');
+                        renderChatKeyGuide(true);
+                    } else {
+                        loadingDiv.innerText = errTxt;
+                    }
                 } else {
                     chatHistory.push({ role: 'user', content: q });
                     chatHistory.push({ role: 'assistant', content: data.answer || '' });

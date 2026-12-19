@@ -1964,16 +1964,20 @@
             <div id="chatSettingsPanel" class="hidden px-4 py-3 bg-slate-50 border-b border-slate-200 space-y-2 text-xs">
                 <div class="flex items-center justify-between">
                     <span class="font-bold text-slate-700">🔑 본인 API 키 등록 (브라우저에만 저장됨)</span>
-                    <button type="button" onclick="clearChatKey()" class="text-[11px] text-rose-600 hover:underline cursor-pointer">키 삭제</button>
+                    <div class="flex items-center gap-2.5">
+                        <button type="button" onclick="toggleChatKeyGuide()" class="text-[11px] text-indigo-600 hover:underline cursor-pointer">발급 방법</button>
+                        <button type="button" onclick="clearChatKey()" class="text-[11px] text-rose-600 hover:underline cursor-pointer">키 삭제</button>
+                    </div>
                 </div>
                 <div class="flex flex-col sm:flex-row gap-2">
                     <select id="chatProviderSelect" onchange="saveChatSettings()" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
-                        <option value="gemini">Gemini (Gemma / Flash Lite)</option>
-                        <option value="groq">Groq (gpt-oss-20b)</option>
+                        <option value="gemini">Gemini (Gemma / Flash Lite · 무료 추천)</option>
+                        <option value="groq">Groq (gpt-oss-20b · 초고속 무료)</option>
                     </select>
-                    <input type="password" id="chatApiKeyInput" onchange="saveChatSettings()" placeholder="API 키 입력 (미입력 시 서버 무료 키/한도 사용)"
+                    <input type="password" id="chatApiKeyInput" oninput="saveChatSettings()" placeholder="발급받은 API 키를 여기에 붙여넣으세요"
                            class="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:border-indigo-500">
                 </div>
+                <div id="chatKeyGuideBox" class="hidden rounded-xl border border-indigo-200 bg-indigo-50/70 p-2.5 text-[11px] text-slate-700 leading-relaxed space-y-1"></div>
                 <p id="chatConfigHint" class="text-[11px] text-slate-500"></p>
                 <div class="pt-2 border-t border-slate-200/80 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                     <span id="chatAdminStatus" class="text-[11px] font-bold text-slate-600 shrink-0">🔒 관리자 전용 기능: 미인증</span>
@@ -2081,6 +2085,49 @@
             if (panel) panel.classList.toggle('hidden');
         }
 
+        function renderChatKeyGuide(forceShow = false) {
+            const box = document.getElementById('chatKeyGuideBox');
+            if (!box) return;
+            const prov = document.getElementById('chatProviderSelect')?.value || localStorage.getItem('rescene_chat_provider') || 'gemini';
+            const hasKey = Boolean((document.getElementById('chatApiKeyInput')?.value || localStorage.getItem('rescene_chat_api_key') || '').trim());
+            if (prov === 'groq') {
+                box.innerHTML = `
+                    <div class="font-bold text-indigo-800">⚡ Groq 무료 API 키 1분 발급 방법</div>
+                    <ol class="list-decimal list-inside space-y-0.5 text-slate-700">
+                        <li><a href="https://console.groq.com/keys" target="_blank" rel="noopener" class="text-indigo-600 font-bold underline">Groq Console (console.groq.com/keys)</a> 접속 후 Google/GitHub 로그인</li>
+                        <li><b>Create API Key</b> 버튼 클릭 → 이름 입력 후 키 생성</li>
+                        <li>생성된 키(<code>gsk_...</code>)를 복사해 위 입력창에 붙여넣기</li>
+                    </ol>
+                    <div class="text-[10px] text-slate-500">※ 키는 내 브라우저(localStorage)에만 저장되며, 무료 한도 내에서 카드 등록 없이 바로 사용할 수 있습니다.</div>
+                `;
+            } else {
+                box.innerHTML = `
+                    <div class="font-bold text-indigo-800">✨ Google Gemini 무료 API 키 1분 발급 방법</div>
+                    <ol class="list-decimal list-inside space-y-0.5 text-slate-700">
+                        <li><a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" class="text-indigo-600 font-bold underline">Google AI Studio (aistudio.google.com/app/apikey)</a> 접속 후 구글 로그인</li>
+                        <li>우측 상단 <b>API 키 만들기 (Create API key)</b> 클릭 → 새 프로젝트 생성(또는 선택) 후 키 발급</li>
+                        <li>생성된 키(<code>AIza...</code>)를 복사해 위 입력창에 붙여넣기</li>
+                    </ol>
+                    <div class="text-[10px] text-slate-500">※ 키는 내 브라우저(localStorage)에만 저장되며, 무료 티어로 카드 등록 없이 바로 사용할 수 있습니다.</div>
+                `;
+            }
+            if (forceShow || !hasKey) {
+                box.classList.remove('hidden');
+            } else {
+                box.classList.add('hidden');
+            }
+        }
+
+        function toggleChatKeyGuide() {
+            const box = document.getElementById('chatKeyGuideBox');
+            if (!box) return;
+            if (box.classList.contains('hidden')) {
+                renderChatKeyGuide(true);
+            } else {
+                box.classList.add('hidden');
+            }
+        }
+
         function loadChatSettings() {
             const prov = localStorage.getItem('rescene_chat_provider') || 'gemini';
             const key = localStorage.getItem('rescene_chat_api_key') || '';
@@ -2088,6 +2135,7 @@
             const inp = document.getElementById('chatApiKeyInput');
             if (sel) sel.value = prov;
             if (inp) inp.value = key;
+            renderChatKeyGuide(false);
         }
 
         function saveChatSettings() {
@@ -2095,12 +2143,14 @@
             const key = (document.getElementById('chatApiKeyInput')?.value || '').trim();
             localStorage.setItem('rescene_chat_provider', prov);
             localStorage.setItem('rescene_chat_api_key', key);
+            renderChatKeyGuide(false);
         }
 
         function clearChatKey() {
             localStorage.removeItem('rescene_chat_api_key');
             const inp = document.getElementById('chatApiKeyInput');
             if (inp) inp.value = '';
+            renderChatKeyGuide(true);
         }
 
         function askChatSample(text) {

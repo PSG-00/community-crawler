@@ -122,18 +122,26 @@ SYSTEM_PROMPT = """너는 '리센느(RESCENE) 마이너 갤러리(센갤)' 아�
   * 사용자가 별명(예: 까엉, 미남, 조타, 까나리즈)으로 질문하면 위 매핑을 참고해 정확한 멤버명이나 별명으로 검색하라.
 
 [사용 가능한 도구]
-- get_top_authors(scope, kind, limit): 작성자 글 수 랭킹 조회.
+- get_top_authors(scope, kind, start_date, end_date, start_hour, end_hour, limit): 작성자 글 수 랭킹 조회.
   * scope: "today" | "yesterday" | "7d" | "30d" | "90d" | "all_time" | "YYYY-MM-DD"
   * kind: "fixed"(고닉만) | "ip"(유동만) | "all"(전체)
+  * start_date, end_date: 선택 (YYYY-MM-DD, 특정 월/기간 지정 시 사용)
+  * start_hour, end_hour: 선택 (0~23 정수, 예: 새벽 0~5시, 오전 0~11시, 오후 12~23시)
   * limit: 1~50 (기본 10, top30 요청 시 30)
-- get_posts_by_date(date, order, limit): 특정 날짜(YYYY-MM-DD) 게시글 조회.
+- get_posts_by_date(date, order, start_hour, end_hour, kind, author, limit): 특정 날짜(YYYY-MM-DD) 게시글 조회.
   * order: "first"(첫글부터) | "last"(마지막글부터) | "top"(추천+댓글순)
-  * limit: 1~10
-- search_posts(keyword, sort, start_date, end_date, limit): 키워드로 게시글 검색(90일 내 본문+제목 및 과거 히스토리 DB 제목).
+  * start_hour, end_hour: 선택 (0~23 정수, 특정 시간대 글 필터)
+  * kind: "all" | "fixed"(고닉만) | "ip"(유동만)
+  * author: 선택 (특정 닉네임 또는 식별코드)
+  * limit: 1~15
+- search_posts(keyword, sort, start_date, end_date, author, kind, exclude_routine, limit): 키워드·작성자 게시글 검색.
   * sort: "recent" | "oldest" | "replies" | "recommends"
   * start_date, end_date: 선택 (YYYY-MM-DD)
+  * author: 선택 (특정 닉네임 또는 식별코드)
+  * kind: "all" | "fixed"(고닉만) | "ip"(유동만)
+  * exclude_routine: false(기본) | true(갤벤·품앗이·나눔·스밍 제외)
 - get_post_content(post_id): 특정 글 번호(#post_id)의 제목·작성자·날짜·본문 원문 조회.
-- get_member_si_stats(date): 특정 날짜(YYYY-MM-DD, 생략 시 오늘)의 멤버시·데뷔시 현황.
+- get_member_si_stats(date, days): 특정 날짜(YYYY-MM-DD, 최근 30일 이내) 또는 최근 N일(days=1~30)의 멤버시·데뷔시 현황.
 - get_member_si_participants(date, slot_key, period, kind, min_count, duplicate_only, limit): 특정 날짜(YYYY-MM-DD) 멤버시/데뷔시 참여자 목록 및 정확한 참여 횟수·슬롯별 내역 조회.
   * slot_key: "all"(6개 전체 합산) | "debut" | "woni" | "may" | "liv" | "zena" | "minami"
   * period: "all"(오전+오후) | "am"(오전만) | "pm"(오후만) — "오후 멤버시" 요청 시 반드시 "pm" 지정!
@@ -141,15 +149,19 @@ SYSTEM_PROMPT = """너는 '리센느(RESCENE) 마이너 갤러리(센갤)' 아�
   * min_count: 최소 참여 횟수 (기본 1, "여러 번 참여한 사람"이면 2)
   * duplicate_only: false(기본) | true(같은 1분 슬롯에 2개 이상 중복 도배한 사람만 필터)
   * limit: 1~30
-- get_gallery_summary(days): 갤러리 일별 통계 및 현재 상주 인원(10분/30분/1시간).
-- get_author_profile(query): 특정 고닉(현재 닉네임, 이전 닉네임, 또는 식별코드)의 최초 글, 누적 글 수(전체/90일/오늘/어제), 닉네임 변경 이력, 최근 글 조회.
-- compare_authors(queries): 2~4명의 작성자(닉네임 또는 식별코드 리스트)의 글 수·활동 기간을 나란히 비교.
-- get_recent_topics(limit): 현재 진행 중(~ing) 및 최근 24시간 실시간 떡밥/트렌드 타임라인 조회("요즘 떡밥 뭐야?", "오늘 무슨 일 있었어?").
-- get_historical_events(category, start_date, end_date, limit): 센갤 역사상 비일상적으로 크게 불타올랐던 주요 대형 사건·연대기(컴백, 차트 역주행, 음방 1위, 더현대/향수 팝업, 피클볼 사건, 전참시, 거제시, 나랑드, 기부 등 — 일상 갤벤·품앗이·스밍 제외) 조회.
+- get_gallery_summary(days, include_daily, include_hourly): 갤러리 일별 요약 통계 및 현재 상주 인원(10분/30분/1시간).
+  * include_daily: true면 날짜별 글 수·참여자 추이 포함
+  * include_hourly: true면 오늘 vs 어제 시간대별(0~23시) 글 수 비교 포함
+- get_author_profile(query): [관리자 전용] 특정 고닉(현재/이전 닉네임, 식별코드)의 최초 글, 누적 글 수, 닉네임 변경 이력, 최근 글 조회.
+- compare_authors(queries): [관리자 전용] 2~4명의 작성자 글 수·활동 기간 나란히 비교.
+- get_recent_topics(limit, ongoing_only): 최근 24시간 실시간 떡밥 타임라인 조회 (ongoing_only=true면 현재 진행 중인 떡밥만).
+- get_historical_events(category, start_date, end_date, limit): 센갤 역사상 비일상적으로 크게 불타올랐던 주요 대형 사건·연대기(일상 갤벤·품앗이·스밍 제외).
   * category: "all" | "컴백/음원" | "팝업/오프라인" | "방송/광고" | "사건/화제" | "기부/팬덤"
-- get_legendary_posts(sort, start_date, end_date, exclude_routine, limit): 역대 또는 특정 기간의 추천수("recommends")/댓글수("replies")/조회수("views") 폭발 레전드 글 TOP N 조회 (기본값 exclude_routine=true로 갤벤·품앗이·나눔·스밍 제외).
-- get_daily_volume_ranking(mode, start_date, end_date, limit): mode="days"(역대 최고 화력 날짜 TOP N) 또는 mode="monthly"(월별 게시글 수 성장 추이) 조회.
-- get_first_mentions(keyword, limit): 특정 단어·사건·멤버시(예: "리브시", "거제시", "피클볼")가 센갤 역사상 최초로 등장한 글 조회.
+- get_legendary_posts(sort, start_date, end_date, exclude_routine, limit): 역대 또는 특정 기간의 추천수("recommends")/댓글수("replies")/조회수("views") 폭발 레전드 글 TOP N 조회 (기본값 exclude_routine=true).
+- get_daily_volume_ranking(mode, start_date, end_date, order, limit): 글 수 화력 통계 조회.
+  * mode: "days"(최고/최저 화력 날짜 TOP N) | "monthly"(월별 추이) | "hourly"(0~23시 시간대별 분포) | "daily_trend"(기간 내 날짜순 추이)
+  * order: "desc"(많은 순, 기본) | "asc"(적은 순, mode="days"일 때)
+- get_first_mentions(keyword, kind, author, limit): 특정 단어·사건·멤버시가 최초로 등장한 글 조회 (kind="fixed"/"ip", author 필터 지원).
 - run_readonly_sql(sql): 위 도구로 해결 안 되는 복합/특수 조건 질문용 읽기 전용 SQLite 쿼리(테이블: posts(post_id, title, nickname, author_code, created_at, reply_count, view_count, recommend_count)). 반드시 SELECT 문만 작성하고 LIMIT 30 이하를 포함하라.
 
 중요: 응답은 반드시 순수 JSON 객체 하나만 출력하라. 코드블록(```)이나 부연 설명을 붙이지 마라."""
@@ -206,7 +218,7 @@ def _open_readonly_history():
     start_t = time.monotonic()
 
     def _timeout_handler():
-        return 1 if (time.monotonic() - start_t) > 1.5 else 0
+        return 1 if (time.monotonic() - start_t) > 3.5 else 0
 
     conn.set_progress_handler(_timeout_handler, 10000)
     return conn
@@ -214,11 +226,28 @@ def _open_readonly_history():
 
 # ==================== 챗봇 전용 도구 구현 ====================
 
-def tool_get_top_authors(scope: str = "90d", kind: str = "fixed", limit: int = 10):
+def tool_get_top_authors(
+    scope: str = "90d",
+    kind: str = "fixed",
+    start_date: str = "",
+    end_date: str = "",
+    start_hour: int = None,
+    end_hour: int = None,
+    limit: int = 10,
+):
     limit = max(1, min(int(limit or 10), 50))
     now_kst = datetime.now(KST).replace(tzinfo=None)
     today_start = datetime.combine(now_kst.date(), datetime.min.time())
     yesterday_start = today_start - timedelta(days=1)
+
+    has_hour = start_hour is not None or end_hour is not None
+    sh = max(0, min(int(start_hour if start_hour is not None else 0), 23))
+    eh = max(0, min(int(end_hour if end_hour is not None else 23), 23))
+
+    has_range = bool(
+        (start_date and re.match(r"^\d{4}-\d{2}-\d{2}$", str(start_date)))
+        or (end_date and re.match(r"^\d{4}-\d{2}-\d{2}$", str(end_date)))
+    )
 
     kind_filter = ""
     if kind == "fixed":
@@ -226,52 +255,70 @@ def tool_get_top_authors(scope: str = "90d", kind: str = "fixed", limit: int = 1
     elif kind == "ip":
         kind_filter = " AND author_code ~ '^\\d+\\.\\d+'"
 
-    # 90일 이전 과거 날짜(YYYY-MM-DD)는 PostgreSQL이 아닌 112만 건 히스토리 SQLite DB에서 조회
-    if re.match(r"^\d{4}-\d{2}-\d{2}$", str(scope)):
+    # 90일 이전 과거 날짜(단일 날짜 또는 기간)는 히스토리 SQLite DB에서 조회
+    cutoff_90d = now_kst - timedelta(days=88)
+    use_sqlite = False
+    sql_start = ""
+    sql_end = ""
+    if has_range:
+        s_str = start_date if (start_date and re.match(r"^\d{4}-\d{2}-\d{2}$", str(start_date))) else "2024-03-05"
+        e_str = end_date if (end_date and re.match(r"^\d{4}-\d{2}-\d{2}$", str(end_date))) else now_kst.strftime("%Y-%m-%d")
+        if datetime.strptime(s_str, "%Y-%m-%d") < cutoff_90d:
+            use_sqlite = True
+            sql_start, sql_end = f"{s_str} 00:00:00", f"{e_str} 23:59:59"
+    elif re.match(r"^\d{4}-\d{2}-\d{2}$", str(scope)):
         d_start = datetime.strptime(scope, "%Y-%m-%d")
-        cutoff_90d = now_kst - timedelta(days=88)
         if d_start < cutoff_90d:
-            if not _history_db_exists():
-                return {"error": f"{scope}는 90일 이전 과거 날짜이며 히스토리 DB가 연결되어 있지 않습니다."}
-            sconn = _open_readonly_history()
-            try:
-                rows = sconn.execute(
-                    """
-                    SELECT author_code, nickname, COUNT(*) AS cnt
-                    FROM posts
-                    WHERE created_at >= ? AND created_at <= ?
-                      AND author_code != ''
-                    GROUP BY author_code
-                    ORDER BY cnt DESC
-                    LIMIT 100
-                    """,
-                    (f"{scope} 00:00:00", f"{scope} 23:59:59"),
-                ).fetchall()
-            finally:
-                sconn.close()
-            filtered = []
-            for acode, nick, cnt in rows:
-                is_ip = bool(re.match(r"^\d+\.\d+", acode or ""))
-                if kind == "fixed" and is_ip:
-                    continue
-                if kind == "ip" and not is_ip:
-                    continue
-                filtered.append((acode, nick, cnt))
-                if len(filtered) >= limit:
-                    break
-            return {
-                "source": "history_db (전체 히스토리 DB)",
-                "scope": scope,
-                "kind": kind,
-                "authors": [
-                    {"rank": i, "author_code": r[0], "nickname": r[1] or "ㅇㅇ", "post_count": r[2]}
-                    for i, r in enumerate(filtered, 1)
-                ],
-            }
+            use_sqlite = True
+            sql_start, sql_end = f"{scope} 00:00:00", f"{scope} 23:59:59"
+
+    if use_sqlite:
+        if not _history_db_exists():
+            return {"error": "90일 이전 과거 기간이며 히스토리 DB가 연결되어 있지 않습니다."}
+        wheres = ["created_at >= ?", "created_at <= ?", "author_code != ''"]
+        sparams = [sql_start, sql_end]
+        if has_hour:
+            wheres.append("CAST(substr(created_at, 12, 2) AS INTEGER) >= ? AND CAST(substr(created_at, 12, 2) AS INTEGER) <= ?")
+            sparams.extend([sh, eh])
+        sconn = _open_readonly_history()
+        try:
+            rows = sconn.execute(
+                f"""
+                SELECT author_code, nickname, COUNT(*) AS cnt
+                FROM posts
+                WHERE {' AND '.join(wheres)}
+                GROUP BY author_code
+                ORDER BY cnt DESC
+                LIMIT 120
+                """,
+                tuple(sparams),
+            ).fetchall()
+        finally:
+            sconn.close()
+        filtered = []
+        for acode, nick, cnt in rows:
+            is_ip = bool(re.match(r"^\d+\.\d+", acode or ""))
+            if kind == "fixed" and is_ip:
+                continue
+            if kind == "ip" and not is_ip:
+                continue
+            filtered.append((acode, nick, cnt))
+            if len(filtered) >= limit:
+                break
+        return {
+            "source": "history_db (전체 히스토리 DB)",
+            "scope": f"{sql_start[:10]}~{sql_end[:10]}" if has_range else scope,
+            "hour_range": f"{sh:02d}:00~{eh:02d}:59" if has_hour else "전체(00~23시)",
+            "kind": kind,
+            "authors": [
+                {"rank": i, "author_code": r[0], "nickname": r[1] or "ㅇㅇ", "post_count": r[2]}
+                for i, r in enumerate(filtered, 1)
+            ],
+        }
 
     with get_db() as conn:
         with conn.cursor() as cur:
-            if scope == "all_time":
+            if scope == "all_time" and not has_range and not has_hour:
                 cur.execute(f"""
                     SELECT author_code, latest_nickname, total_posts_seen, first_post_at, last_post_at
                     FROM author_profiles
@@ -298,7 +345,14 @@ def tool_get_top_authors(scope: str = "90d", kind: str = "fixed", limit: int = 1
 
             where_dt = ""
             params = []
-            if scope == "today":
+            if has_range:
+                if start_date and re.match(r"^\d{4}-\d{2}-\d{2}$", str(start_date)):
+                    where_dt += " AND created_at >= %s"
+                    params.append(datetime.strptime(start_date, "%Y-%m-%d"))
+                if end_date and re.match(r"^\d{4}-\d{2}-\d{2}$", str(end_date)):
+                    where_dt += " AND created_at < %s"
+                    params.append(datetime.strptime(end_date, "%Y-%m-%d") + timedelta(days=1))
+            elif scope == "today":
                 where_dt = "AND created_at >= %s"
                 params.append(today_start)
             elif scope == "yesterday":
@@ -312,6 +366,10 @@ def tool_get_top_authors(scope: str = "90d", kind: str = "fixed", limit: int = 1
                 d_start = datetime.strptime(scope, "%Y-%m-%d")
                 where_dt = "AND created_at >= %s AND created_at < %s"
                 params.extend([d_start, d_start + timedelta(days=1)])
+
+            if has_hour:
+                where_dt += " AND EXTRACT(HOUR FROM created_at)::int >= %s AND EXTRACT(HOUR FROM created_at)::int <= %s"
+                params.extend([sh, eh])
 
             cur.execute(f"""
                 SELECT
@@ -330,7 +388,8 @@ def tool_get_top_authors(scope: str = "90d", kind: str = "fixed", limit: int = 1
             """, tuple(params + [limit]))
             rows = cur.fetchall()
             return {
-                "scope": scope,
+                "scope": f"{start_date or '~'}~{end_date or '현재'}" if has_range else scope,
+                "hour_range": f"{sh:02d}:00~{eh:02d}:59" if has_hour else "전체(00~23시)",
                 "kind": kind,
                 "authors": [
                     {"rank": i, "author_code": r[0], "nickname": r[1] or "ㅇㅇ", "post_count": r[2]}
@@ -339,17 +398,44 @@ def tool_get_top_authors(scope: str = "90d", kind: str = "fixed", limit: int = 1
             }
 
 
-def tool_get_posts_by_date(date: str, order: str = "first", limit: int = 5):
+def tool_get_posts_by_date(
+    date: str,
+    order: str = "first",
+    start_hour: int = None,
+    end_hour: int = None,
+    kind: str = "all",
+    author: str = "",
+    limit: int = 5,
+):
     limit = max(1, min(int(limit or 5), 15))
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(date or "")):
         return {"error": "날짜는 YYYY-MM-DD 형식이어야 합니다."}
+
+    has_hour = start_hour is not None or end_hour is not None
+    sh = max(0, min(int(start_hour if start_hour is not None else 0), 23))
+    eh = max(0, min(int(end_hour if end_hour is not None else 23), 23))
+    kind = (kind or "all").strip().lower()
+    author_q = (author or "").strip()
 
     target_dt = datetime.strptime(date, "%Y-%m-%d")
     cutoff_90d = datetime.now(KST).replace(tzinfo=None) - timedelta(days=88)
 
     # 최근 90일 이내면 PostgreSQL dc_posts 우선
-    if target_dt >= cutoff_90d:
+    if target_dt >= cutoff_90d and order != "top":
         order_sql = "post_id ASC" if order == "first" else "post_id DESC"
+        extra = ""
+        params = [target_dt, target_dt + timedelta(days=1)]
+        if has_hour:
+            extra += " AND EXTRACT(HOUR FROM created_at)::int >= %s AND EXTRACT(HOUR FROM created_at)::int <= %s"
+            params.extend([sh, eh])
+        if kind == "fixed":
+            extra += " AND author_code IS NOT NULL AND author_code != '' AND author_code !~ '^\\d+\\.\\d+'"
+        elif kind == "ip":
+            extra += " AND (author_code IS NULL OR author_code = '' OR author_code ~ '^\\d+\\.\\d+')"
+        if author_q:
+            extra += " AND (nickname ILIKE %s OR author_code ILIKE %s)"
+            params.extend([f"%{author_q}%", f"%{author_q}%"])
+
         with get_db() as conn:
             with conn.cursor() as cur:
                 cur.execute(f"""
@@ -357,13 +443,17 @@ def tool_get_posts_by_date(date: str, order: str = "first", limit: int = 5):
                     FROM dc_posts
                     WHERE gallery_id = 'rescene1' AND is_deleted = FALSE
                       AND created_at >= %s AND created_at < %s
+                      {extra}
                     ORDER BY {order_sql}
                     LIMIT %s
-                """, (target_dt, target_dt + timedelta(days=1), limit))
+                """, tuple(params + [limit]))
                 rows = cur.fetchall()
         return {
             "source": "dc_posts (90일 내)",
             "date": date,
+            "hour_range": f"{sh:02d}:00~{eh:02d}:59" if has_hour else "전체(00~23시)",
+            "kind": kind,
+            "author": author_q,
             "order": order,
             "posts": [
                 {
@@ -377,9 +467,9 @@ def tool_get_posts_by_date(date: str, order: str = "first", limit: int = 5):
             ],
         }
 
-    # 90일 이전이면 로컬 SQLite 히스토리 DB 조회
+    # 90일 이전이거나 top(추천+댓글순) 정렬이면 SQLite 히스토리 DB 조회
     if not _history_db_exists():
-        return {"error": f"{date}는 90일 이전 과거 데이터이며, 현재 서버에 히스토리 DB가 연결되어 있지 않습니다."}
+        return {"error": f"{date} 데이터를 조회할 히스토리 DB가 연결되어 있지 않습니다."}
 
     order_sql = "post_id ASC"
     if order == "last":
@@ -387,49 +477,79 @@ def tool_get_posts_by_date(date: str, order: str = "first", limit: int = 5):
     elif order == "top":
         order_sql = "(recommend_count * 2 + reply_count) DESC, post_id ASC"
 
+    wheres = ["created_at >= ?", "created_at <= ?"]
+    sparams = [f"{date} {sh:02d}:00:00" if has_hour else f"{date} 00:00:00",
+               f"{date} {eh:02d}:59:59" if has_hour else f"{date} 23:59:59"]
+    if author_q:
+        wheres.append("(nickname LIKE ? OR author_code LIKE ?)")
+        sparams.extend([f"%{author_q}%", f"%{author_q}%"])
+
     sconn = _open_readonly_history()
     try:
         rows = sconn.execute(
             f"""
             SELECT post_id, title, nickname, author_code, created_at, reply_count, recommend_count
             FROM posts
-            WHERE created_at >= ? AND created_at <= ?
+            WHERE {' AND '.join(wheres)}
             ORDER BY {order_sql}
             LIMIT ?
             """,
-            (f"{date} 00:00:00", f"{date} 23:59:59", limit),
+            tuple(sparams + [limit * 3 if kind != "all" else limit]),
         ).fetchall()
     finally:
         sconn.close()
 
+    posts_out = []
+    for r in rows:
+        acode = r[3] or ""
+        is_ip = (not acode) or bool(re.match(r"^\d+\.\d+", acode))
+        if kind == "fixed" and is_ip:
+            continue
+        if kind == "ip" and not is_ip:
+            continue
+        posts_out.append({
+            "post_id": r[0],
+            "title": r[1],
+            "nickname": r[2],
+            "author_code": acode,
+            "created_at": r[4],
+            "reply_count": r[5],
+            "recommend_count": r[6],
+        })
+        if len(posts_out) >= limit:
+            break
+
     return {
         "source": "history_db (전체 아카이브)",
         "date": date,
+        "hour_range": f"{sh:02d}:00~{eh:02d}:59" if has_hour else "전체(00~23시)",
+        "kind": kind,
+        "author": author_q,
         "order": order,
-        "posts": [
-            {
-                "post_id": r[0],
-                "title": r[1],
-                "nickname": r[2],
-                "author_code": r[3],
-                "created_at": r[4],
-                "reply_count": r[5],
-                "recommend_count": r[6],
-            }
-            for r in rows
-        ],
+        "posts": posts_out,
     }
 
 
-def tool_search_posts(keyword: str, sort: str = "recent", start_date: str = "", end_date: str = "", limit: int = 20):
+def tool_search_posts(
+    keyword: str,
+    sort: str = "recent",
+    start_date: str = "",
+    end_date: str = "",
+    author: str = "",
+    kind: str = "all",
+    exclude_routine: bool = False,
+    limit: int = 20,
+):
     kw = (keyword or "").strip()
-    if not kw:
-        return {"error": "검색어가 비어 있습니다."}
+    author_q = (author or "").strip()
+    if not kw and not author_q:
+        return {"error": "검색어(keyword) 또는 작성자(author)를 입력해 주세요."}
     limit = max(1, min(int(limit or 20), 30))
+    kind = (kind or "all").strip().lower()
     terms = [t.strip() for t in re.split(r"\s+", kw) if t.strip()][:4]
 
     results = []
-    # 1) 히스토리 DB가 있으면 전체 기간 제목 검색(공백 기준 다중 단어 AND 매칭 + 댓글/추천순 지원)
+    # 1) 히스토리 DB가 있으면 전체 기간 제목 검색(다중 단어 AND + 작성자 + 기간 + 노이즈 제외)
     if _history_db_exists():
         order_map = {
             "oldest": "post_id ASC",
@@ -440,13 +560,19 @@ def tool_search_posts(keyword: str, sort: str = "recent", start_date: str = "", 
         order_sql = order_map.get(sort, "post_id DESC")
         wheres = ["title LIKE ?" for _ in terms]
         params = [f"%{t}%" for t in terms]
+        if author_q:
+            wheres.append("(nickname LIKE ? OR author_code LIKE ?)")
+            params.extend([f"%{author_q}%", f"%{author_q}%"])
         if start_date and re.match(r"^\d{4}-\d{2}-\d{2}$", start_date):
             wheres.append("created_at >= ?")
             params.append(f"{start_date} 00:00:00")
         if end_date and re.match(r"^\d{4}-\d{2}-\d{2}$", end_date):
             wheres.append("created_at <= ?")
             params.append(f"{end_date} 23:59:59")
+        if not wheres:
+            wheres = ["1=1"]
 
+        fetch_lim = limit * 4 if (kind != "all" or exclude_routine) else limit
         sconn = _open_readonly_history()
         try:
             rows = sconn.execute(
@@ -457,22 +583,33 @@ def tool_search_posts(keyword: str, sort: str = "recent", start_date: str = "", 
                 ORDER BY {order_sql}
                 LIMIT ?
                 """,
-                tuple(params + [limit]),
+                tuple(params + [fetch_lim]),
             ).fetchall()
         finally:
             sconn.close()
 
         for r in rows:
+            title_s = r[1] or ""
+            if exclude_routine and any(nk in title_s for nk in _ROUTINE_NOISE_KEYWORDS):
+                continue
+            acode = r[3] or ""
+            is_ip = (not acode) or bool(re.match(r"^\d+\.\d+", acode))
+            if kind == "fixed" and is_ip:
+                continue
+            if kind == "ip" and not is_ip:
+                continue
             results.append({
                 "post_id": r[0],
-                "title": r[1],
+                "title": title_s,
                 "nickname": r[2],
-                "author_code": r[3],
+                "author_code": acode,
                 "created_at": r[4],
                 "reply_count": r[5],
                 "recommend_count": r[6],
             })
-        return {"source": "history_db", "keyword": kw, "count": len(results), "posts": results}
+            if len(results) >= limit:
+                break
+        return {"source": "history_db", "keyword": kw, "author": author_q, "kind": kind, "count": len(results), "posts": results}
 
     # 2) 히스토리 DB 없으면 PostgreSQL 90일 내 제목+본문 다중 단어 AND 검색
     order_sql = "post_id ASC" if sort == "oldest" else "post_id DESC"
@@ -480,6 +617,13 @@ def tool_search_posts(keyword: str, sort: str = "recent", start_date: str = "", 
     pg_params = []
     for t in terms:
         pg_params.extend([f"%{t}%", f"%{t}%"])
+    if author_q:
+        pg_wheres.append("(nickname ILIKE %s OR author_code ILIKE %s)")
+        pg_params.extend([f"%{author_q}%", f"%{author_q}%"])
+    if kind == "fixed":
+        pg_wheres.append("author_code IS NOT NULL AND author_code != '' AND author_code !~ '^\\d+\\.\\d+'")
+    elif kind == "ip":
+        pg_wheres.append("(author_code IS NULL OR author_code = '' OR author_code ~ '^\\d+\\.\\d+')")
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(f"""
@@ -494,6 +638,8 @@ def tool_search_posts(keyword: str, sort: str = "recent", start_date: str = "", 
     return {
         "source": "dc_posts (90일 내)",
         "keyword": kw,
+        "author": author_q,
+        "kind": kind,
         "count": len(rows),
         "posts": [
             {
@@ -559,15 +705,21 @@ def tool_get_post_content(post_id: int):
         return {"error": f"#{pid} 원문을 조회할 수 없습니다: {e}"}
 
 
-def tool_get_member_si_stats(date: str = ""):
+def tool_get_member_si_stats(date: str = "", days: int = 1):
     from app import api_member_si
-    data = api_member_si(days=7)
     target = (date or "").strip()
+    days_req = max(1, min(int(days or 1), 30))
+    fetch_days = 30 if target else max(7, days_req)
+    data = api_member_si(days=fetch_days)
+    daily = data.get("daily") or []
     if target:
-        for d in data.get("daily", []):
+        for d in daily:
             if d["date"] == target:
                 return d
-    return data["daily"][0] if data.get("daily") else {}
+        return {"error": f"{target} 날짜의 멤버시 데이터가 최근 {fetch_days}일 범위에 없습니다."}
+    if days_req > 1:
+        return {"days": days_req, "daily": daily[:days_req]}
+    return daily[0] if daily else {}
 
 
 def tool_get_member_si_participants(
@@ -715,14 +867,22 @@ def tool_get_member_si_participants(
     }
 
 
-def tool_get_gallery_summary(days: int = 7):
+def tool_get_gallery_summary(days: int = 7, include_daily: bool = False, include_hourly: bool = False):
     from app import api_archive_stats
     days = max(7, min(int(days or 7), 90))
     data = api_archive_stats(days=days)
-    return {
+    out = {
         "summary": data.get("summary"),
         "live_presence": {k: v for k, v in (data.get("live_presence") or {}).items() if k != "pulse"},
     }
+    if include_daily:
+        out["daily"] = (data.get("daily") or [])[-min(days, 31):]
+    if include_hourly:
+        out["hourly_comparison"] = {
+            "today_by_hour": data.get("hourly_today") or [],
+            "yesterday_by_hour": data.get("hourly_yesterday") or [],
+        }
+    return out
 
 
 def tool_get_author_profile(query: str):
@@ -836,11 +996,16 @@ def tool_compare_authors(queries: list):
     return {"comparison": items}
 
 
-def tool_get_recent_topics(limit: int = 10):
+def tool_get_recent_topics(limit: int = 10, ongoing_only: bool = False):
     from app import get_recent_topics
     limit = max(1, min(int(limit or 10), 20))
-    topics = get_recent_topics(limit=limit)
+    topics = get_recent_topics(limit=limit * 2 if ongoing_only else limit)
+    if ongoing_only:
+        topics = [t for t in topics if t.get("is_ongoing")]
+    topics = topics[:limit]
     return {
+        "ongoing_only": ongoing_only,
+        "count": len(topics),
         "topics": [
             {
                 "title": t.get("title"),
@@ -851,10 +1016,13 @@ def tool_get_recent_topics(limit: int = 10):
                 "keywords": (t.get("keyword_list") or [])[:5],
             }
             for t in topics
-        ]
+        ],
     }
 
 
+_ROUTINE_NOISE_KEYWORDS = (
+    "갤벤", "품앗이", "나눔", "스밍", "설쉬", "설x", "설X", "첫글냠", "추첨", "당첨", "이벤트", "화력", "무플"
+)
 _ROUTINE_NOISE_SQL = """
     title NOT LIKE '%갤벤%'
     AND title NOT LIKE '%품앗이%'
@@ -1002,10 +1170,17 @@ def tool_get_legendary_posts(sort: str = "recommends", start_date: str = "", end
     }
 
 
-def tool_get_daily_volume_ranking(mode: str = "days", start_date: str = "", end_date: str = "", limit: int = 15):
+def tool_get_daily_volume_ranking(
+    mode: str = "days",
+    start_date: str = "",
+    end_date: str = "",
+    order: str = "desc",
+    limit: int = 15,
+):
     if not _history_db_exists():
         return {"error": "히스토리 DB가 연결되어 있지 않습니다."}
     limit = max(1, min(int(limit or 15), 36))
+    sort_dir = "ASC" if str(order).lower() == "asc" else "DESC"
     wheres = ["1=1"]
     params = []
     if start_date and re.match(r"^\d{4}-\d{2}-\d{2}$", start_date):
@@ -1024,51 +1199,77 @@ def tool_get_daily_volume_ranking(mode: str = "days", start_date: str = "", end_
             ).fetchall()
             return {"mode": "monthly", "months": [{"month": r[0], "post_count": r[1]} for r in rows]}
 
+        if mode == "hourly":
+            rows = sconn.execute(
+                f"SELECT CAST(substr(created_at, 12, 2) AS INTEGER) AS hr, COUNT(*) AS cnt FROM posts WHERE {' AND '.join(wheres)} GROUP BY hr ORDER BY hr ASC",
+                tuple(params),
+            ).fetchall()
+            return {"mode": "hourly", "hours": [{"hour": f"{int(r[0]):02d}시", "post_count": r[1]} for r in rows if r[0] is not None]}
+
+        if mode == "daily_trend":
+            rows = sconn.execute(
+                f"SELECT substr(created_at, 1, 10) AS d, COUNT(*) AS cnt FROM posts WHERE {' AND '.join(wheres)} GROUP BY d ORDER BY d ASC LIMIT ?",
+                tuple(params + [limit]),
+            ).fetchall()
+            return {"mode": "daily_trend", "days": [{"date": r[0], "post_count": r[1]} for r in rows]}
+
         rows = sconn.execute(
-            f"SELECT substr(created_at, 1, 10) AS d, COUNT(*) AS cnt FROM posts WHERE {' AND '.join(wheres)} GROUP BY d ORDER BY cnt DESC LIMIT ?",
+            f"SELECT substr(created_at, 1, 10) AS d, COUNT(*) AS cnt FROM posts WHERE {' AND '.join(wheres)} GROUP BY d ORDER BY cnt {sort_dir} LIMIT ?",
             tuple(params + [limit]),
         ).fetchall()
-        return {"mode": "days", "top_days": [{"date": r[0], "post_count": r[1]} for r in rows]}
+        return {"mode": "days", "order": sort_dir.lower(), "top_days": [{"date": r[0], "post_count": r[1]} for r in rows]}
     finally:
         sconn.close()
 
 
-def tool_get_first_mentions(keyword: str, limit: int = 5):
+def tool_get_first_mentions(keyword: str, kind: str = "all", author: str = "", limit: int = 5):
     kw = (keyword or "").strip()
     if not kw:
         return {"error": "검색어가 비어 있습니다."}
     if not _history_db_exists():
         return {"error": "히스토리 DB가 연결되어 있지 않습니다."}
     limit = max(1, min(int(limit or 5), 15))
+    kind = (kind or "all").strip().lower()
+    author_q = (author or "").strip()
+    wheres = ["title LIKE ?"]
+    params = [f"%{kw}%"]
+    if author_q:
+        wheres.append("(nickname LIKE ? OR author_code LIKE ?)")
+        params.extend([f"%{author_q}%", f"%{author_q}%"])
     sconn = _open_readonly_history()
     try:
         rows = sconn.execute(
-            """
+            f"""
             SELECT post_id, created_at, nickname, author_code, reply_count, recommend_count, title
             FROM posts
-            WHERE title LIKE ?
+            WHERE {' AND '.join(wheres)}
             ORDER BY post_id ASC
             LIMIT ?
             """,
-            (f"%{kw}%", limit),
+            tuple(params + [limit * 3 if kind != "all" else limit]),
         ).fetchall()
     finally:
         sconn.close()
-    return {
-        "keyword": kw,
-        "first_posts": [
-            {
-                "post_id": r[0],
-                "created_at": r[1],
-                "nickname": r[2],
-                "author_code": r[3],
-                "reply_count": r[4],
-                "recommend_count": r[5],
-                "title": r[6],
-            }
-            for r in rows
-        ],
-    }
+    out = []
+    for r in rows:
+        acode = r[3] or ""
+        is_ip = (not acode) or bool(re.match(r"^\d+\.\d+", acode))
+        if kind == "fixed" and is_ip:
+            continue
+        if kind == "ip" and not is_ip:
+            continue
+        out.append({
+            "post_id": r[0],
+            "created_at": r[1],
+            "nickname": r[2],
+            "author_code": acode,
+            "reply_count": r[4],
+            "recommend_count": r[5],
+            "title": r[6],
+        })
+        if len(out) >= limit:
+            break
+    return {"keyword": kw, "kind": kind, "author": author_q, "first_posts": out}
 
 
 def tool_run_readonly_sql(sql: str):

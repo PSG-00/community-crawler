@@ -118,6 +118,7 @@ SYSTEM_PROMPT = """너는 '리센느(RESCENE) 마이너 갤러리(센갤)' 아�
   * "센갤 첫 번째 글 / 개설 첫 글"은 데뷔일(2024-03-26) 첫 글(#72)이 아니라 개설 첫 글 post_id=1(2024-03-05)이다. 반드시 get_post_content(1) 또는 run_readonly_sql로 직접 조회하라.
   * "○○ 사건 / 논란 / 화제 떡밥 / 안 좋은 글"을 물으면 get_first_mentions가 아니라 반드시 **search_posts(keyword="○○", sort="replies", limit=25)**로 댓글 폭발 글을 먼저 조회하고, 핵심 글 1~2건은 **get_post_content(post_id)**로 실제 본문까지 읽어 정확히 파악하라.
   * "센갤 대형 사건들 / 역사 / 연대기 / 큰 떡밥 뭐 있었어?"처럼 갤러리의 굵직한 역사적 사건을 물으면 절대 `get_legendary_posts(sort="replies")`만 부르지 말고, 반드시 **`get_historical_events`** 도구를 호출하라. (단순 갤벤·품앗이·나눔·스밍 글은 대형 사건으로 나열하지 말 것!)
+  * "○○가 제목에 '△△'을 몇 번 썼어?" / "제목에 '△△'을 제일 많이 쓴 사람" / "'△△' 글이 몇 건이야?"처럼 **키워드 포함 글의 정확한 횟수·집계·순위**를 물으면 `search_posts`(최대 30건 제한) 대신 반드시 **`count_posts`** 도구를 호출하라.
   * 복합 검색어로 0건이 나오면 바로 "없다"고 단정 짓지 말고, 핵심 단어 1개만으로 다시 search_posts(sort="replies", limit=25)를 호출해 교차 확인하라.
   * 사용자가 별명(예: 까엉, 미남, 조타, 까나리즈)으로 질문하면 위 매핑을 참고해 정확한 멤버명이나 별명으로 검색하라.
 
@@ -134,12 +135,19 @@ SYSTEM_PROMPT = """너는 '리센느(RESCENE) 마이너 갤러리(센갤)' 아�
   * kind: "all" | "fixed"(고닉만) | "ip"(유동만)
   * author: 선택 (특정 닉네임 또는 식별코드)
   * limit: 1~15
-- search_posts(keyword, sort, start_date, end_date, author, kind, exclude_routine, limit): 키워드·작성자 게시글 검색.
+- search_posts(keyword, sort, start_date, end_date, author, kind, exclude_routine, limit): 키워드·작성자 게시글 목록 검색(최대 30건).
   * sort: "recent" | "oldest" | "replies" | "recommends"
   * start_date, end_date: 선택 (YYYY-MM-DD)
   * author: 선택 (특정 닉네임 또는 식별코드)
   * kind: "all" | "fixed"(고닉만) | "ip"(유동만)
   * exclude_routine: false(기본) | true(갤벤·품앗이·나눔·스밍 제외)
+- count_posts(keyword, author, kind, start_date, end_date, group_by, limit): 특정 키워드/작성자 조건에 맞는 게시글의 **정확한 총 횟수·작성자별 순위·월별/일별 집계** 조회 (LIMIT 제한 없이 112만 건 전체 정확 집계!).
+  * keyword: 제목에 포함될 키워드 (예: "당발", "미나미시", "나눔")
+  * author: 선택 (특정 닉네임 또는 식별코드)
+  * kind: "all" | "fixed"(고닉만) | "ip"(유동만)
+  * start_date, end_date: 선택 (YYYY-MM-DD)
+  * group_by: "total"(총 횟수+최근 샘플 5건) | "author"(해당 키워드를 가장 많이 쓴 작성자 순위) | "month"(월별 건수 추이) | "date"(가장 많았던 날짜 TOP N)
+  * limit: 1~30 (기본 15)
 - get_post_content(post_id): 특정 글 번호(#post_id)의 제목·작성자·날짜·본문 원문 조회.
 - get_member_si_stats(date, days): 특정 날짜(YYYY-MM-DD, 최근 30일 이내) 또는 최근 N일(days=1~30)의 멤버시·데뷔시 현황.
 - get_member_si_participants(date, slot_key, period, kind, min_count, duplicate_only, limit): 특정 날짜(YYYY-MM-DD) 멤버시/데뷔시 참여자 목록 및 정확한 참여 횟수·슬롯별 내역 조회.
@@ -211,14 +219,14 @@ def _history_db_exists() -> bool:
     return bool(HISTORY_DB_PATH and os.path.exists(HISTORY_DB_PATH))
 
 
-def _open_readonly_history():
+def _open_readonly_history(timeout_sec: float = 3.5):
     uri = f"file:{HISTORY_DB_PATH}?mode=ro"
     conn = sqlite3.connect(uri, uri=True, timeout=3.0)
     conn.execute("PRAGMA query_only = ON;")
     start_t = time.monotonic()
 
     def _timeout_handler():
-        return 1 if (time.monotonic() - start_t) > 3.5 else 0
+        return 1 if (time.monotonic() - start_t) > timeout_sec else 0
 
     conn.set_progress_handler(_timeout_handler, 10000)
     return conn
@@ -652,6 +660,153 @@ def tool_search_posts(
             for r in rows
         ],
     }
+
+
+def tool_count_posts(
+    keyword: str = "",
+    author: str = "",
+    kind: str = "all",
+    start_date: str = "",
+    end_date: str = "",
+    group_by: str = "total",
+    limit: int = 15,
+):
+    kw = (keyword or "").strip()
+    author_q = (author or "").strip()
+    if not kw and not author_q:
+        return {"error": "집계할 키워드(keyword) 또는 작성자(author)를 입력해 주세요."}
+    if not _history_db_exists():
+        return {"error": "히스토리 DB가 연결되어 있지 않습니다."}
+
+    kind = (kind or "all").strip().lower()
+    group_by = (group_by or "total").strip().lower()
+    limit = max(1, min(int(limit or 15), 30))
+    terms = [t.strip() for t in re.split(r"\s+", kw) if t.strip()][:4]
+
+    wheres = ["title LIKE ?" for _ in terms]
+    params = [f"%{t}%" for t in terms]
+    if author_q:
+        wheres.append("(nickname = ? OR author_code = ? OR nickname LIKE ?)")
+        params.extend([author_q, author_q, f"%{author_q}%"])
+    if start_date and re.match(r"^\d{4}-\d{2}-\d{2}$", start_date):
+        wheres.append("created_at >= ?")
+        params.append(f"{start_date} 00:00:00")
+    if end_date and re.match(r"^\d{4}-\d{2}-\d{2}$", end_date):
+        wheres.append("created_at <= ?")
+        params.append(f"{end_date} 23:59:59")
+    if not wheres:
+        wheres = ["1=1"]
+    where_sql = " AND ".join(wheres)
+
+    sconn = _open_readonly_history(timeout_sec=6.5)
+    try:
+        if group_by == "author":
+            rows = sconn.execute(
+                f"""
+                SELECT
+                    COALESCE(NULLIF(author_code, ''), '') AS acode,
+                    MAX(nickname) AS nick,
+                    COUNT(*) AS cnt
+                FROM posts
+                WHERE {where_sql}
+                GROUP BY COALESCE(NULLIF(author_code, ''), nickname)
+                ORDER BY cnt DESC
+                LIMIT ?
+                """,
+                tuple(params + [limit * 3 if kind != "all" else limit]),
+            ).fetchall()
+            out = []
+            for acode, nick, cnt in rows:
+                is_ip = (not acode) or bool(re.match(r"^\d+\.\d+", acode))
+                if kind == "fixed" and is_ip:
+                    continue
+                if kind == "ip" and not is_ip:
+                    continue
+                out.append({"rank": len(out) + 1, "nickname": nick or "ㅇㅇ", "author_code": acode, "count": cnt})
+                if len(out) >= limit:
+                    break
+            return {
+                "group_by": "author",
+                "keyword": kw,
+                "author_filter": author_q,
+                "kind": kind,
+                "authors": out,
+            }
+
+        if group_by == "month":
+            rows = sconn.execute(
+                f"SELECT substr(created_at, 1, 7) AS ym, COUNT(*) AS cnt FROM posts WHERE {where_sql} GROUP BY ym ORDER BY ym ASC",
+                tuple(params),
+            ).fetchall()
+            return {
+                "group_by": "month",
+                "keyword": kw,
+                "author_filter": author_q,
+                "total_count": sum(r[1] for r in rows),
+                "months": [{"month": r[0], "count": r[1]} for r in rows],
+            }
+
+        if group_by == "date":
+            rows = sconn.execute(
+                f"SELECT substr(created_at, 1, 10) AS d, COUNT(*) AS cnt FROM posts WHERE {where_sql} GROUP BY d ORDER BY cnt DESC LIMIT ?",
+                tuple(params + [limit]),
+            ).fetchall()
+            return {
+                "group_by": "date",
+                "keyword": kw,
+                "author_filter": author_q,
+                "top_days": [{"date": r[0], "count": r[1]} for r in rows],
+            }
+
+        # Default: group_by == "total"
+        if kind == "all":
+            agg = sconn.execute(
+                f"SELECT COUNT(*), MIN(created_at), MAX(created_at) FROM posts WHERE {where_sql}",
+                tuple(params),
+            ).fetchone()
+            total_cnt, first_at, last_at = int(agg[0] or 0), agg[1] or "", agg[2] or ""
+            samples = sconn.execute(
+                f"SELECT post_id, created_at, nickname, author_code, title FROM posts WHERE {where_sql} ORDER BY post_id DESC LIMIT 5",
+                tuple(params),
+            ).fetchall()
+            sample_list = [
+                {"post_id": r[0], "created_at": r[1], "nickname": r[2], "author_code": r[3], "title": r[4]}
+                for r in samples
+            ]
+        else:
+            rows = sconn.execute(
+                f"SELECT post_id, created_at, nickname, author_code, title FROM posts WHERE {where_sql} ORDER BY post_id DESC",
+                tuple(params),
+            ).fetchall()
+            matched = []
+            for r in rows:
+                acode = r[3] or ""
+                is_ip = (not acode) or bool(re.match(r"^\d+\.\d+", acode))
+                if kind == "fixed" and is_ip:
+                    continue
+                if kind == "ip" and not is_ip:
+                    continue
+                matched.append(r)
+            total_cnt = len(matched)
+            first_at = matched[-1][1] if matched else ""
+            last_at = matched[0][1] if matched else ""
+            sample_list = [
+                {"post_id": r[0], "created_at": r[1], "nickname": r[2], "author_code": r[3], "title": r[4]}
+                for r in matched[:5]
+            ]
+
+        return {
+            "group_by": "total",
+            "keyword": kw,
+            "author_filter": author_q,
+            "kind": kind,
+            "total_count": total_cnt,
+            "first_at": first_at,
+            "last_at": last_at,
+            "recent_samples": sample_list,
+        }
+    finally:
+        sconn.close()
 
 
 def tool_get_post_content(post_id: int):
@@ -1309,6 +1464,7 @@ TOOL_DISPATCH = {
     "get_top_authors": tool_get_top_authors,
     "get_posts_by_date": tool_get_posts_by_date,
     "search_posts": tool_search_posts,
+    "count_posts": tool_count_posts,
     "get_post_content": tool_get_post_content,
     "get_member_si_stats": tool_get_member_si_stats,
     "get_member_si_participants": tool_get_member_si_participants,

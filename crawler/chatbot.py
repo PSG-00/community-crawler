@@ -1565,10 +1565,12 @@ def _call_gemini(api_key: str, messages: list, model: str) -> str:
     except urllib.error.HTTPError as he:
         err_body = ""
         try:
-            err_body = he.read().decode("utf-8", errors="ignore")[:200]
+            err_body = he.read().decode("utf-8", errors="ignore")[:500]
         except Exception:
             pass
-        raise RuntimeError(f"HTTP {he.code} ({model}): {err_body}") from he
+        if he.code in (401, 403) or "API key not valid" in err_body or "API_KEY_INVALID" in err_body:
+            raise ValueError("등록된 Gemini API 키가 유효하지 않거나 만료되었습니다. 상단 '키 설정'에서 발급받은 키를 다시 확인해 주세요.") from he
+        raise RuntimeError(f"HTTP {he.code} ({model}): {err_body[:200]}") from he
     cands = data.get("candidates") or []
     if not cands:
         raise RuntimeError(f"Gemini 응답이 비어 있습니다. ({model})")
@@ -1594,8 +1596,18 @@ def _call_groq(api_key: str, messages: list, model: str) -> str:
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as he:
+        err_body = ""
+        try:
+            err_body = he.read().decode("utf-8", errors="ignore")[:500]
+        except Exception:
+            pass
+        if he.code in (401, 403) or "invalid_api_key" in err_body.lower():
+            raise ValueError("등록된 Groq API 키가 유효하지 않거나 만료되었습니다. 상단 '키 설정'에서 발급받은 키를 다시 확인해 주세요.") from he
+        raise RuntimeError(f"HTTP {he.code} ({model}): {err_body[:200]}") from he
     choices = data.get("choices") or []
     if not choices:
         raise RuntimeError("Groq 응답이 비어 있습니다.")
@@ -1612,8 +1624,12 @@ def _call_llm_with_fallback(provider: str, user_key: str, messages: list) -> tup
         for m in GROQ_MODELS:
             try:
                 return _call_groq(key, messages, m), f"groq/{m}"
+            except ValueError:
+                raise
             except Exception as e:
                 last_err = e
+        if "429" in str(last_err):
+            raise ValueError("Groq API 호출 한도(429)에 도달했습니다. 잠시 후 다시 시도해 주세요.")
         raise RuntimeError(f"Groq 호출 실패: {last_err}")
 
     # Default: gemini
@@ -1628,8 +1644,12 @@ def _call_llm_with_fallback(provider: str, user_key: str, messages: list) -> tup
     for m in candidates:
         try:
             return _call_gemini(key, messages, m), f"gemini/{m}"
+        except ValueError:
+            raise
         except Exception as e:
             last_err = e
+    if "429" in str(last_err) or "RESOURCE_EXHAUSTED" in str(last_err):
+        raise ValueError("Gemini API 무료 호출 한도(429)에 도달했습니다. 잠시 후 다시 시도하거나 Groq 키를 이용해 주세요.")
     raise RuntimeError(f"Gemini 호출 실패: {last_err}")
 
 

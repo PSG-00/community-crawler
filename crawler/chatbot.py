@@ -112,7 +112,9 @@ SYSTEM_PROMPT = """너는 '리센느(RESCENE) 마이너 갤러리(센갤)' 아�
   * **갤벤**(갤러리 나눔·화력 이벤트), **품앗이**(투표·이벤트 상호 지원), **센별**(리센느 인스타), **플챗**(플러스챗), **음총팀**(리센느 음원총공팀), **안원잘**(안경 원이 잘 어울림 등)
   * **주요 팬덤 용어**: 초동, 컨포(콘셉트 포토), 사투/실투/문투(음방 투표), 스밍(스트리밍), 헤메코, 공방/사녹/미팬/팬싸/영통팬싸/팬싸컷, 자컨, 포카(셀포/앨포/특포/미공포/럭드/랜큘/홀카/드볼), 회전문, 안방러/지방러, 이선좌/포도알/피켓팅/취켓팅/산책/하느님석/음제석/토롯코/발롯코/어천
 - 조회 주의사항:
-  * "멤버시를 여러 번 쓴 사람 / 누가 참여했는지"를 물으면 절대 title LIKE '%멤버시%'로 검색하지 말고 반드시 get_member_si_participants 도구를 호출하라.
+  * "멤버시를 여러 번 쓴 사람 / 누가 참여했는지"를 물으면 절대 title LIKE '%멤버시%'로 검색하지 말고 반드시 `get_member_si_participants` 도구를 호출하라.
+    - 사용자가 "오전" 또는 "오후"를 지정하면 반드시 `period="am"` 또는 `period="pm"`을 넘기고, "고닉"을 지정하면 `kind="fixed"`를 넘겨라.
+    - 답변할 때는 반드시 각 참여자의 **참여 횟수(총 N회, 필요 시 슬롯별 상세 횟수)**를 숫자로 정확히 표기하라.
   * "센갤 첫 번째 글 / 개설 첫 글"은 데뷔일(2024-03-26) 첫 글(#72)이 아니라 개설 첫 글 post_id=1(2024-03-05)이다. 반드시 get_post_content(1) 또는 run_readonly_sql로 직접 조회하라.
   * "○○ 사건 / 논란 / 화제 떡밥 / 안 좋은 글"을 물으면 get_first_mentions가 아니라 반드시 **search_posts(keyword="○○", sort="replies", limit=25)**로 댓글 폭발 글을 먼저 조회하고, 핵심 글 1~2건은 **get_post_content(post_id)**로 실제 본문까지 읽어 정확히 파악하라.
   * "센갤 대형 사건들 / 역사 / 연대기 / 큰 떡밥 뭐 있었어?"처럼 갤러리의 굵직한 역사적 사건을 물으면 절대 `get_legendary_posts(sort="replies")`만 부르지 말고, 반드시 **`get_historical_events`** 도구를 호출하라. (단순 갤벤·품앗이·나눔·스밍 글은 대형 사건으로 나열하지 말 것!)
@@ -132,9 +134,12 @@ SYSTEM_PROMPT = """너는 '리센느(RESCENE) 마이너 갤러리(센갤)' 아�
   * start_date, end_date: 선택 (YYYY-MM-DD)
 - get_post_content(post_id): 특정 글 번호(#post_id)의 제목·작성자·날짜·본문 원문 조회.
 - get_member_si_stats(date): 특정 날짜(YYYY-MM-DD, 생략 시 오늘)의 멤버시·데뷔시 현황.
-- get_member_si_participants(date, slot_key, min_count, limit): 특정 날짜(YYYY-MM-DD) 멤버시/데뷔시 참여자 목록 및 참여 횟수 조회(여러 번 쓴 사람 찾기용).
+- get_member_si_participants(date, slot_key, period, kind, min_count, duplicate_only, limit): 특정 날짜(YYYY-MM-DD) 멤버시/데뷔시 참여자 목록 및 정확한 참여 횟수·슬롯별 내역 조회.
   * slot_key: "all"(6개 전체 합산) | "debut" | "woni" | "may" | "liv" | "zena" | "minami"
-  * min_count: 최소 참여 횟수 (기본 1, "여러 번 쓴 사람"이면 2)
+  * period: "all"(오전+오후) | "am"(오전만) | "pm"(오후만) — "오후 멤버시" 요청 시 반드시 "pm" 지정!
+  * kind: "all"(전체) | "fixed"(고닉만) | "ip"(유동만) — "고닉" 요청 시 반드시 "fixed" 지정!
+  * min_count: 최소 참여 횟수 (기본 1, "여러 번 참여한 사람"이면 2)
+  * duplicate_only: false(기본) | true(같은 1분 슬롯에 2개 이상 중복 도배한 사람만 필터)
   * limit: 1~30
 - get_gallery_summary(days): 갤러리 일별 통계 및 현재 상주 인원(10분/30분/1시간).
 - get_author_profile(query): 특정 고닉(현재 닉네임, 이전 닉네임, 또는 식별코드)의 최초 글, 누적 글 수(전체/90일/오늘/어제), 닉네임 변경 이력, 최근 글 조회.
@@ -565,7 +570,15 @@ def tool_get_member_si_stats(date: str = ""):
     return data["daily"][0] if data.get("daily") else {}
 
 
-def tool_get_member_si_participants(date: str = "", slot_key: str = "all", min_count: int = 1, limit: int = 20):
+def tool_get_member_si_participants(
+    date: str = "",
+    slot_key: str = "all",
+    period: str = "all",
+    kind: str = "all",
+    min_count: int = 1,
+    duplicate_only: bool = False,
+    limit: int = 20,
+):
     from app import MEMBER_SI_SLOTS
     now_kst = datetime.now(KST).replace(tzinfo=None)
     if date and re.match(r"^\d{4}-\d{2}-\d{2}$", str(date).strip()):
@@ -573,28 +586,76 @@ def tool_get_member_si_participants(date: str = "", slot_key: str = "all", min_c
     else:
         target_date = now_kst.date()
 
+    period = (period or "all").strip().lower()
+    if period not in ("all", "am", "pm"):
+        period = "all"
+    kind = (kind or "all").strip().lower()
+    if kind not in ("all", "fixed", "ip"):
+        kind = "all"
     min_count = max(1, int(min_count or 1))
+    duplicate_only = bool(duplicate_only)
     limit = max(1, min(int(limit or 20), 30))
     start_dt = datetime.combine(target_date, datetime.min.time())
     end_dt = start_dt + timedelta(days=1)
 
     slot = next((s for s in MEMBER_SI_SLOTS if s["key"] == slot_key), None)
+    slot_time_labels = {}
+    for s in MEMBER_SI_SLOTS:
+        ah, am = s["am"]
+        ph, pm = s["pm"]
+        slot_time_labels[ah * 100 + am] = f"{s['name']}(오전)"
+        slot_time_labels[ph * 100 + pm] = f"{s['name']}(오후)"
+
     if slot:
         am_h, am_m = slot["am"]
         pm_h, pm_m = slot["pm"]
-        time_cond = "((EXTRACT(HOUR FROM created_at)::int = %s AND EXTRACT(MINUTE FROM created_at)::int = %s) OR (EXTRACT(HOUR FROM created_at)::int = %s AND EXTRACT(MINUTE FROM created_at)::int = %s))"
-        time_params = [am_h, am_m, pm_h, pm_m]
+        if period == "am":
+            time_cond = "(EXTRACT(HOUR FROM created_at)::int = %s AND EXTRACT(MINUTE FROM created_at)::int = %s)"
+            time_params = [am_h, am_m]
+        elif period == "pm":
+            time_cond = "(EXTRACT(HOUR FROM created_at)::int = %s AND EXTRACT(MINUTE FROM created_at)::int = %s)"
+            time_params = [pm_h, pm_m]
+        else:
+            time_cond = "((EXTRACT(HOUR FROM created_at)::int = %s AND EXTRACT(MINUTE FROM created_at)::int = %s) OR (EXTRACT(HOUR FROM created_at)::int = %s AND EXTRACT(MINUTE FROM created_at)::int = %s))"
+            time_params = [am_h, am_m, pm_h, pm_m]
         slot_label = slot["name"]
     else:
-        time_cond = """(
-            (EXTRACT(HOUR FROM created_at)::int IN (3, 15) AND EXTRACT(MINUTE FROM created_at)::int = 26) OR
-            (EXTRACT(HOUR FROM created_at)::int IN (5, 17) AND EXTRACT(MINUTE FROM created_at)::int = 25) OR
-            (EXTRACT(HOUR FROM created_at)::int IN (8, 20) AND EXTRACT(MINUTE FROM created_at)::int = 19) OR
-            (EXTRACT(HOUR FROM created_at)::int IN (10, 22) AND EXTRACT(MINUTE FROM created_at)::int = 11) OR
-            (EXTRACT(HOUR FROM created_at)::int IN (11, 23) AND EXTRACT(MINUTE FROM created_at)::int IN (27, 29))
-        )"""
+        if period == "am":
+            time_cond = """(
+                (EXTRACT(HOUR FROM created_at)::int = 3 AND EXTRACT(MINUTE FROM created_at)::int = 26) OR
+                (EXTRACT(HOUR FROM created_at)::int = 5 AND EXTRACT(MINUTE FROM created_at)::int = 25) OR
+                (EXTRACT(HOUR FROM created_at)::int = 8 AND EXTRACT(MINUTE FROM created_at)::int = 19) OR
+                (EXTRACT(HOUR FROM created_at)::int = 10 AND EXTRACT(MINUTE FROM created_at)::int = 11) OR
+                (EXTRACT(HOUR FROM created_at)::int = 11 AND EXTRACT(MINUTE FROM created_at)::int IN (27, 29))
+            )"""
+        elif period == "pm":
+            time_cond = """(
+                (EXTRACT(HOUR FROM created_at)::int = 15 AND EXTRACT(MINUTE FROM created_at)::int = 26) OR
+                (EXTRACT(HOUR FROM created_at)::int = 17 AND EXTRACT(MINUTE FROM created_at)::int = 25) OR
+                (EXTRACT(HOUR FROM created_at)::int = 20 AND EXTRACT(MINUTE FROM created_at)::int = 19) OR
+                (EXTRACT(HOUR FROM created_at)::int = 22 AND EXTRACT(MINUTE FROM created_at)::int = 11) OR
+                (EXTRACT(HOUR FROM created_at)::int = 23 AND EXTRACT(MINUTE FROM created_at)::int IN (27, 29))
+            )"""
+        else:
+            time_cond = """(
+                (EXTRACT(HOUR FROM created_at)::int IN (3, 15) AND EXTRACT(MINUTE FROM created_at)::int = 26) OR
+                (EXTRACT(HOUR FROM created_at)::int IN (5, 17) AND EXTRACT(MINUTE FROM created_at)::int = 25) OR
+                (EXTRACT(HOUR FROM created_at)::int IN (8, 20) AND EXTRACT(MINUTE FROM created_at)::int = 19) OR
+                (EXTRACT(HOUR FROM created_at)::int IN (10, 22) AND EXTRACT(MINUTE FROM created_at)::int = 11) OR
+                (EXTRACT(HOUR FROM created_at)::int IN (11, 23) AND EXTRACT(MINUTE FROM created_at)::int IN (27, 29))
+            )"""
         time_params = []
         slot_label = "전체 멤버시·데뷔시"
+
+    kind_cond = ""
+    if kind == "fixed":
+        kind_cond = " AND author_code IS NOT NULL AND author_code != '' AND author_code !~ '^\\d+\\.\\d+'"
+    elif kind == "ip":
+        kind_cond = " AND (author_code IS NULL OR author_code = '' OR author_code ~ '^\\d+\\.\\d+')"
+
+    having_cond = "COUNT(*) >= %s"
+    if duplicate_only:
+        having_cond += " AND COUNT(*) > COUNT(DISTINCT (EXTRACT(HOUR FROM created_at)::int * 100 + EXTRACT(MINUTE FROM created_at)::int))"
 
     with get_db() as conn:
         with conn.cursor() as cur:
@@ -603,7 +664,10 @@ def tool_get_member_si_participants(date: str = "", slot_key: str = "all", min_c
                     COALESCE(NULLIF(author_code, ''), '') AS acode,
                     COALESCE((ARRAY_AGG(nickname ORDER BY created_at DESC, post_id DESC))[1], 'ㅇㅇ') AS nick,
                     COUNT(*) AS total_cnt,
-                    COUNT(DISTINCT (EXTRACT(HOUR FROM created_at)::int * 100 + EXTRACT(MINUTE FROM created_at)::int)) AS distinct_slots
+                    COUNT(*) FILTER (WHERE EXTRACT(HOUR FROM created_at)::int < 12) AS am_cnt,
+                    COUNT(*) FILTER (WHERE EXTRACT(HOUR FROM created_at)::int >= 12) AS pm_cnt,
+                    COUNT(DISTINCT (EXTRACT(HOUR FROM created_at)::int * 100 + EXTRACT(MINUTE FROM created_at)::int)) AS distinct_slots,
+                    ARRAY_AGG((EXTRACT(HOUR FROM created_at)::int * 100 + EXTRACT(MINUTE FROM created_at)::int) ORDER BY created_at ASC) AS slot_codes
                 FROM dc_posts
                 WHERE gallery_id = 'rescene1'
                   AND is_deleted = FALSE
@@ -611,28 +675,43 @@ def tool_get_member_si_participants(date: str = "", slot_key: str = "all", min_c
                   AND created_at < %s
                   AND title ~ '(시|ㅅ\\s*ㅣ)'
                   AND {time_cond}
+                  {kind_cond}
                 GROUP BY COALESCE(NULLIF(author_code, ''), ''),
                          CASE WHEN COALESCE(NULLIF(author_code, ''), '') = '' THEN nickname ELSE '' END
-                HAVING COUNT(*) >= %s
+                HAVING {having_cond}
                 ORDER BY total_cnt DESC, nick ASC
                 LIMIT %s
             """, tuple([start_dt, end_dt] + time_params + [min_count, limit]))
             rows = cur.fetchall()
 
+    participants = []
+    for r in rows:
+        code_counts = {}
+        for sc in (r[6] or []):
+            lbl = slot_time_labels.get(int(sc), str(sc))
+            code_counts[lbl] = code_counts.get(lbl, 0) + 1
+        breakdown = [f"{lbl} {cnt}회" for lbl, cnt in code_counts.items()]
+        participants.append({
+            "author_code": r[0],
+            "nickname": r[1] or "ㅇㅇ",
+            "total_count": r[2],
+            "am_count": r[3],
+            "pm_count": r[4],
+            "distinct_time_slots": r[5],
+            "duplicate_extra_posts": max(0, r[2] - r[5]),
+            "slot_breakdown": breakdown,
+        })
+
+    period_label = {"all": "오전+오후 전체", "am": "오전(AM)만", "pm": "오후(PM)만"}[period]
     return {
         "date": target_date.strftime("%Y-%m-%d"),
         "slot": slot_label,
+        "period": period_label,
+        "kind": kind,
         "min_count": min_count,
-        "participants": [
-            {
-                "author_code": r[0],
-                "nickname": r[1] or "ㅇㅇ",
-                "total_count": r[2],
-                "distinct_time_slots": r[3],
-                "duplicate_extra_posts": max(0, r[2] - r[3]),
-            }
-            for r in rows
-        ],
+        "duplicate_only": duplicate_only,
+        "count": len(participants),
+        "participants": participants,
     }
 
 

@@ -843,24 +843,30 @@ def api_chat_config(request: Request):
 @app.post("/api/chat")
 async def api_chat(request: Request):
     from chatbot import run_chatbot
-    body = await request.json()
-    question = (body.get("question") or "").strip()
-    provider = (body.get("provider") or "gemini").strip().lower()
-    user_api_key = (body.get("api_key") or "").strip()
-    history = body.get("history") if isinstance(body.get("history"), list) else []
-    ip, _ = _extract_client_ip(request)
-    is_admin = verify_admin(request)
-    result = await run_in_threadpool(
-        run_chatbot,
-        question=question,
-        provider=provider,
-        user_api_key=user_api_key,
-        client_ip=ip,
-        history=history,
-        is_admin=is_admin,
-    )
-    status_code = 200 if result.get("ok") else 400
-    return JSONResponse(result, status_code=status_code)
+    try:
+        body = await request.json()
+        if not isinstance(body, dict):
+            return JSONResponse({"ok": False, "error": "잘못된 요청 형식입니다."}, status_code=400)
+        question = (body.get("question") or "").strip()
+        provider = (body.get("provider") or "gemini").strip().lower()
+        user_api_key = (body.get("api_key") or "").strip()
+        history = body.get("history") if isinstance(body.get("history"), list) else []
+        ip, _ = _extract_client_ip(request)
+        is_admin = verify_admin(request)
+        result = await run_in_threadpool(
+            run_chatbot,
+            question=question,
+            provider=provider,
+            user_api_key=user_api_key,
+            client_ip=ip,
+            history=history,
+            is_admin=is_admin,
+        )
+        status_code = 200 if result.get("ok") else 400
+        return JSONResponse(result, status_code=status_code)
+    except Exception as e:
+        print(f"[api_chat][error] {e}", flush=True)
+        return JSONResponse({"ok": False, "error": "일시적인 서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."}, status_code=500)
 
 
 _ARCHIVE_STATS_CACHE = {}

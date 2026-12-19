@@ -856,8 +856,8 @@ def tool_get_post_content(post_id: int):
             "title": tit,
             "content": body[:2500] if body else "(본문 텍스트 없음 / 이미지 글)",
         }
-    except Exception as e:
-        return {"error": f"#{pid} 원문을 조회할 수 없습니다: {e}"}
+    except Exception:
+        return {"error": f"#{pid} 원문을 조회할 수 없습니다."}
 
 
 def tool_get_member_si_stats(date: str = "", days: int = 1):
@@ -1454,8 +1454,8 @@ def tool_run_readonly_sql(sql: str):
         cols = [d[0] for d in cur.description] if cur.description else []
         rows = cur.fetchmany(30)
         return {"columns": cols, "rows": [list(r) for r in rows]}
-    except Exception as e:
-        return {"error": f"SQL 실행 오류: {e}"}
+    except Exception:
+        return {"error": "SQL 실행 중 오류가 발생했습니다. 쿼리 조건을 단순화해 다시 시도하세요."}
     finally:
         sconn.close()
 
@@ -1528,6 +1528,15 @@ def _discover_gemini_models(api_key: str) -> list[str]:
                 _GEMINI_DISCOVERED_MODELS.clear()
             _GEMINI_DISCOVERED_MODELS[key_hash] = {"ts": now_ts, "models": avail}
         return avail
+    except urllib.error.HTTPError as he:
+        err_body = ""
+        try:
+            err_body = he.read().decode("utf-8", errors="ignore")[:500]
+        except Exception:
+            pass
+        if he.code in (401, 403) or "API key not valid" in err_body or "API_KEY_INVALID" in err_body:
+            raise ValueError("등록된 Gemini API 키가 유효하지 않거나 만료되었습니다. 상단 '키 설정'에서 발급받은 키를 다시 확인해 주세요.") from he
+        return []
     except Exception:
         return []
 
@@ -1757,7 +1766,8 @@ def run_chatbot(
                     try:
                         tool_res = fn(**t_args)
                     except Exception as e:
-                        tool_res = {"error": _mask_secrets(str(e), clean_key, SERVER_GEMINI_KEY, SERVER_GROQ_KEY)}
+                        print(f"[chatbot][tool_error] {t_name}: {_mask_secrets(str(e), clean_key, SERVER_GEMINI_KEY, SERVER_GROQ_KEY)}", flush=True)
+                        tool_res = {"error": "도구 조회 중 일시적인 오류가 발생했습니다."}
                     used_tools.append(t_name)
                 messages.append({"role": "assistant", "content": raw_reply})
                 safe_t_name = t_name if fn else "unknown"
@@ -1796,7 +1806,12 @@ def run_chatbot(
     except ValueError as ve:
         return {"ok": False, "error": _mask_secrets(str(ve), clean_key, SERVER_GEMINI_KEY, SERVER_GROQ_KEY), "remaining_quota": remaining}
     except Exception as e:
-        safe_err = _mask_secrets(str(e), clean_key, SERVER_GEMINI_KEY, SERVER_GROQ_KEY)
-        return {"ok": False, "error": f"챗봇 처리 중 오류가 발생했습니다: {safe_err}", "remaining_quota": remaining}
+        print(f"[chatbot][error] {_mask_secrets(str(e), clean_key, SERVER_GEMINI_KEY, SERVER_GROQ_KEY)}", flush=True)
+        err_s = str(e).lower()
+        if "timed out" in err_s or "timeout" in err_s:
+            msg = "AI 서버 응답이 지연되고 있습니다. 잠시 후 다시 시도해 주세요."
+        else:
+            msg = "일시적인 AI 응답 오류가 발생했습니다. 잠시 후 다시 시도하거나 상단 '키 설정'에서 API 키를 확인해 주세요."
+        return {"ok": False, "error": msg, "remaining_quota": remaining}
     finally:
         _CHAT_SEMAPHORE.release()

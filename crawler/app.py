@@ -2715,6 +2715,7 @@ def admin_get_deleted_posts(
     request: Request,
     q: Optional[str] = Query(None),
     target: str = Query("all"),
+    sort: str = Query("deleted_desc"),
     page: int = Query(1, ge=1),
     page_size: int = Query(30, ge=1, le=100)
 ):
@@ -2763,6 +2764,14 @@ def admin_get_deleted_posts(
 
     where_sql = "WHERE " + " AND ".join(where_clauses)
 
+    order_map = {
+        "deleted_desc": "COALESCE(deleted_at, created_at) DESC, post_id DESC",
+        "deleted_asc": "COALESCE(deleted_at, created_at) ASC, post_id ASC",
+        "created_desc": "created_at DESC, post_id DESC",
+        "created_asc": "created_at ASC, post_id ASC",
+    }
+    order_sql = order_map.get(sort, order_map["deleted_desc"])
+
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(f"SELECT COUNT(*) FROM dc_posts {where_sql}", params)
@@ -2772,7 +2781,7 @@ def admin_get_deleted_posts(
                 SELECT post_id, gallery_id, title, content, nickname, author_code, created_at, deleted_at
                 FROM dc_posts
                 {where_sql}
-                ORDER BY COALESCE(deleted_at, created_at) DESC, post_id DESC
+                ORDER BY {order_sql}
                 LIMIT %s OFFSET %s
             """, params + [page_size, offset])
             rows = cur.fetchall()

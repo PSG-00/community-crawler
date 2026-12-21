@@ -2890,6 +2890,8 @@ DELETED_SCAN_STATE = {
     "candidates_found": 0,
     "verified_checked": 0,
     "verified_deleted": 0,
+    "verified_alive": 0,
+    "verified_unknown": 0,
     "started_at": None,
     "finished_at": None,
     "message": "",
@@ -2959,42 +2961,56 @@ def _run_deleted_scan_worker(limit: int = 100000):
         live_ids = set()
         page = 1
         max_pages = max(1200, (limit // 80) + 150)
-        past_min_batches = 0
         consecutive_empty = 0
 
-        with ThreadPoolExecutor(max_workers=5) as ex:
-            while page <= max_pages and not DELETED_SCAN_STATE["stop_requested"]:
-                batch_pages = list(range(page, min(page + 10, max_pages + 1)))
-                results = list(ex.map(lambda p: _fetch_dc_list_ids(gallery_id, p), batch_pages))
-                batch_ids = []
-                for ids in results:
-                    if ids:
-                        batch_ids.extend(ids)
-                        live_ids.update(ids)
-                DELETED_SCAN_STATE["scanned_pages"] += len(batch_pages)
-                DELETED_SCAN_STATE["live_ids_found"] = len(live_ids)
+        # 1단계: 디시 일시 차단을 피하기 위해 crawler.py와 동일한 순차(1요청씩) 안전 페이징 사용
+        while page <= max_pages and not DELETED_SCAN_STATE["stop_requested"]:
+            ids = _fetch_dc_list_ids(gallery_id, page)
+            DELETED_SCAN_STATE["scanned_pages"] = page
 
-                if not batch_ids:
-                    consecutive_empty += 1
+            if not ids:
+                consecutive_empty += 1
+                DELETED_SCAN_STATE["message"] = f"1단계: {page}p 응답 지연/일시 차단 감지 — 5초 대기 후 재시도 ({consecutive_empty}/3)..."
+                time.sleep(5.0)
+                ids = _fetch_dc_list_ids(gallery_id, page)
+                if not ids:
                     if consecutive_empty >= 3:
-                        break
-                    time.sleep(2.0)
-                else:
-                    consecutive_empty = 0
-                    # 공지/복구글 등 단발성 과거 글번호(#688624 등)에 낚여 조기 종료되지 않도록
-                    # 배치 내 80% 이상이 min_pid보다 작을 때만 1단계 스캔 종료
-                    below_ratio = sum(1 for x in batch_ids if x < min_pid) / len(batch_ids)
-                    if below_ratio >= 0.8:
-                        past_min_batches += 1
-                        if past_min_batches >= 1:
-                            break
+                        DELETED_SCAN_STATE["phase"] = "error"
+                        DELETED_SCAN_STATE["message"] = (
+                            f"디시 목록 응답이 일시 차단되어 {page}p에서 스캔을 안전 중단했습니다. "
+                            f"(생존 확인 {len(live_ids):,}건) — 1~2분 뒤 다시 시도해 주세요."
+                        )
+                        return
+                    page += 1
+                    continue
 
-                page += len(batch_pages)
-                time.sleep(0.2)
+            consecutive_empty = 0
+            live_ids.update(ids)
+            DELETED_SCAN_STATE["live_ids_found"] = len(live_ids)
+            DELETED_SCAN_STATE["message"] = (
+                f"1단계: 디시 목록 대조 중 ({page:,}p · 생존 확인 {len(live_ids):,}건)"
+            )
+
+            # 단발성 과거 글번호(#688624 등)에 낚이지 않도록 페이지 내 80% 이상이 min_pid 미만일 때만 종료
+            below_ratio = sum(1 for x in ids if x < min_pid) / len(ids)
+            if below_ratio >= 0.8:
+                break
+
+            page += 1
+            time.sleep(0.18)
 
         if DELETED_SCAN_STATE["stop_requested"]:
             DELETED_SCAN_STATE["phase"] = "done"
             DELETED_SCAN_STATE["message"] = "관리자 요청으로 스캔이 중단되었습니다."
+            return
+
+        # 안전장치: 1단계 목록 수집이 비정상적으로 적으면(30% 미만) 2단계 폭주 방지
+        if len(live_ids) < int(len(db_ids) * 0.3):
+            DELETED_SCAN_STATE["phase"] = "error"
+            DELETED_SCAN_STATE["message"] = (
+                f"1단계 목록 수집량이 비정상적으로 적어(생존 확인 {len(live_ids):,}건 / 대상 {len(db_ids):,}건) "
+                "오작동 방지를 위해 2단계를 중단했습니다. 1~2분 뒤 다시 시도해 주세요."
+            )
             return
 
         candidates = sorted(db_id_set - live_ids, reverse=True)
@@ -3003,49 +3019,61 @@ def _run_deleted_scan_worker(limit: int = 100000):
         DELETED_SCAN_STATE["message"] = f"2단계: 삭제 후보 {len(candidates):,}건 원문 정밀 검증 중..."
 
         if candidates:
-            chunk_size = 30
-            with ThreadPoolExecutor(max_workers=6) as ex:
-                for i in range(0, len(candidates), chunk_size):
+            chunk_size = 20
+            for i in range(0, len(candidates), chunk_size):
+                if DELETED_SCAN_STATE["stop_requested"]:
+                    break
+                chunk = candidates[i : i + chunk_size]
+                checks = []
+                for pid in chunk:
                     if DELETED_SCAN_STATE["stop_requested"]:
                         break
-                    chunk = candidates[i : i + chunk_size]
-                    checks = list(ex.map(lambda pid: check_dc_post_deleted(gallery_id, pid, timeout=4), chunk))
-                    confirmed_deleted = [pid for pid, res in zip(chunk, checks) if res is True]
-                    confirmed_alive = [pid for pid, res in zip(chunk, checks) if res is False]
-                    now_naive = datetime.now(KST).replace(tzinfo=None)
+                    res = check_dc_post_deleted(gallery_id, pid, timeout=5)
+                    if res is None:
+                        time.sleep(2.0)
+                        res = check_dc_post_deleted(gallery_id, pid, timeout=6)
+                    checks.append((pid, res))
+                    time.sleep(0.22)
 
-                    if confirmed_deleted or confirmed_alive:
-                        with get_db() as conn:
-                            with conn.cursor() as cur:
-                                if confirmed_deleted:
-                                    cur.execute(
-                                        """
-                                        UPDATE dc_posts
-                                        SET is_deleted = TRUE,
-                                            deleted_at = %s,
-                                            last_checked_at = %s
-                                        WHERE post_id = ANY(%s) AND is_deleted = FALSE
-                                        """,
-                                        (now_naive, now_naive, confirmed_deleted),
-                                    )
-                                if confirmed_alive:
-                                    cur.execute(
-                                        """
-                                        UPDATE dc_posts
-                                        SET last_checked_at = %s
-                                        WHERE post_id = ANY(%s)
-                                        """,
-                                        (now_naive, confirmed_alive),
-                                    )
-                            conn.commit()
+                confirmed_deleted = [pid for pid, res in checks if res is True]
+                confirmed_alive = [pid for pid, res in checks if res is False]
+                still_unknown = sum(1 for _, res in checks if res is None)
+                now_naive = datetime.now(KST).replace(tzinfo=None)
 
-                    DELETED_SCAN_STATE["verified_checked"] += len(chunk)
-                    DELETED_SCAN_STATE["verified_deleted"] += len(confirmed_deleted)
-                    DELETED_SCAN_STATE["message"] = (
-                        f"2단계: 검증 {DELETED_SCAN_STATE['verified_checked']:,}/{len(candidates):,}건 · "
-                        f"삭제 확정 {DELETED_SCAN_STATE['verified_deleted']:,}건 보관함 이동"
-                    )
-                    time.sleep(0.15)
+                if confirmed_deleted or confirmed_alive:
+                    with get_db() as conn:
+                        with conn.cursor() as cur:
+                            if confirmed_deleted:
+                                cur.execute(
+                                    """
+                                    UPDATE dc_posts
+                                    SET is_deleted = TRUE,
+                                        deleted_at = %s,
+                                        last_checked_at = %s
+                                    WHERE post_id = ANY(%s) AND is_deleted = FALSE
+                                    """,
+                                    (now_naive, now_naive, confirmed_deleted),
+                                )
+                            if confirmed_alive:
+                                cur.execute(
+                                    """
+                                    UPDATE dc_posts
+                                    SET last_checked_at = %s
+                                    WHERE post_id = ANY(%s)
+                                    """,
+                                    (now_naive, confirmed_alive),
+                                )
+                        conn.commit()
+
+                DELETED_SCAN_STATE["verified_checked"] += len(checks)
+                DELETED_SCAN_STATE["verified_deleted"] += len(confirmed_deleted)
+                DELETED_SCAN_STATE["verified_alive"] += len(confirmed_alive)
+                DELETED_SCAN_STATE["verified_unknown"] += still_unknown
+                DELETED_SCAN_STATE["message"] = (
+                    f"2단계: 검증 {DELETED_SCAN_STATE['verified_checked']:,}/{len(candidates):,}건 · "
+                    f"삭제 확정 {DELETED_SCAN_STATE['verified_deleted']:,}건 "
+                    f"(생존 {DELETED_SCAN_STATE['verified_alive']:,} / 보류 {DELETED_SCAN_STATE['verified_unknown']:,})"
+                )
 
         DELETED_SCAN_STATE["phase"] = "done"
         if DELETED_SCAN_STATE["stop_requested"]:
@@ -3093,6 +3121,8 @@ async def admin_start_deleted_scan(request: Request):
             "candidates_found": 0,
             "verified_checked": 0,
             "verified_deleted": 0,
+            "verified_alive": 0,
+            "verified_unknown": 0,
             "started_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"),
             "finished_at": None,
             "message": f"최근 {limit:,}건 삭제글 스캔을 시작합니다...",

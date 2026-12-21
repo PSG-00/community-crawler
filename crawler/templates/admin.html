@@ -1355,7 +1355,7 @@
                 box.classList.remove('hidden');
                 if (msgEl) msgEl.innerText = st.message || '스캔 진행 중...';
                 if (statsEl) {
-                    statsEl.innerText = `스캔 페이지: ${(st.scanned_pages || 0).toLocaleString()}p · 생존 확인: ${(st.live_ids_found || 0).toLocaleString()}건 · 삭제 후보: ${(st.candidates_found || 0).toLocaleString()}건 · 검증: ${(st.verified_checked || 0).toLocaleString()}건 · 삭제 확정: ${(st.verified_deleted || 0).toLocaleString()}건`;
+                    statsEl.innerText = `스캔 페이지: ${(st.scanned_pages || 0).toLocaleString()}p · 목록 생존: ${(st.live_ids_found || 0).toLocaleString()}건 · 삭제 후보: ${(st.candidates_found || 0).toLocaleString()}건 · 검증: ${(st.verified_checked || 0).toLocaleString()}건 (확정 ${(st.verified_deleted || 0).toLocaleString()} / 생존 ${(st.verified_alive || 0).toLocaleString()} / 보류 ${(st.verified_unknown || 0).toLocaleString()})`;
                 }
                 if (startBtn) startBtn.disabled = Boolean(st.is_running);
                 if (stopBtn) stopBtn.classList.toggle('hidden', !st.is_running);

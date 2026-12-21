@@ -2981,7 +2981,10 @@ def _run_deleted_scan_worker(limit: int = 100000):
                     time.sleep(2.0)
                 else:
                     consecutive_empty = 0
-                    if min(batch_ids) < min_pid:
+                    # 공지/복구글 등 단발성 과거 글번호(#688624 등)에 낚여 조기 종료되지 않도록
+                    # 배치 내 80% 이상이 min_pid보다 작을 때만 1단계 스캔 종료
+                    below_ratio = sum(1 for x in batch_ids if x < min_pid) / len(batch_ids)
+                    if below_ratio >= 0.8:
                         past_min_batches += 1
                         if past_min_batches >= 1:
                             break

@@ -4,8 +4,10 @@ import html
 import re
 import json
 import hashlib
+import threading
 import urllib.request
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 from fastapi import FastAPI, Request, Query, HTTPException
@@ -2873,6 +2875,243 @@ async def admin_restore_deleted_post(request: Request):
             """, (int(pid),))
         conn.commit()
     return {"success": True, "message": f"#{pid}번 게시글을 일반 검색 목록으로 복구했습니다."}
+
+
+# ==================== 최근 N만 건 삭제글 일괄 고속 스캔 ====================
+DELETED_SCAN_STATE = {
+    "is_running": False,
+    "stop_requested": False,
+    "phase": "idle",
+    "target_count": 100000,
+    "min_post_id": 0,
+    "max_post_id": 0,
+    "scanned_pages": 0,
+    "live_ids_found": 0,
+    "candidates_found": 0,
+    "verified_checked": 0,
+    "verified_deleted": 0,
+    "started_at": None,
+    "finished_at": None,
+    "message": "",
+}
+_DELETED_SCAN_LOCK = threading.Lock()
+
+
+def _fetch_dc_list_ids(gallery_id: str, page: int) -> list[int]:
+    url = f"https://gall.dcinside.com/mgallery/board/lists/?id={gallery_id}&list_num=100&page={page}"
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": UA_PC, "Accept-Language": "ko-KR,ko;q=0.9"},
+            )
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                h = resp.read().decode("utf-8", errors="ignore")
+            rows = re.findall(r'<tr class="ub-content us-post[^"]*" data-no="(\d+)"(.*?)</tr>', h, re.DOTALL)
+            ids = []
+            for no, body in rows:
+                if "icon_notice" in body:
+                    continue
+                ids.append(int(no))
+            if ids:
+                return ids
+        except Exception:
+            pass
+        if attempt == 0:
+            time.sleep(1.2)
+    return []
+
+
+def _run_deleted_scan_worker(limit: int = 100000):
+    global DELETED_SCAN_STATE
+    gallery_id = "rescene1"
+    try:
+        DELETED_SCAN_STATE["phase"] = "loading_db"
+        DELETED_SCAN_STATE["message"] = f"최근 {limit:,}개 미삭제 게시글 번호를 DB에서 불러오는 중..."
+
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT post_id
+                    FROM dc_posts
+                    WHERE gallery_id = %s AND is_deleted = FALSE
+                    ORDER BY post_id DESC
+                    LIMIT %s
+                    """,
+                    (gallery_id, limit),
+                )
+                db_ids = [int(r[0]) for r in cur.fetchall()]
+
+        if not db_ids:
+            DELETED_SCAN_STATE["phase"] = "done"
+            DELETED_SCAN_STATE["message"] = "스캔할 미삭제 게시글이 없습니다."
+            return
+
+        db_id_set = set(db_ids)
+        min_pid = min(db_ids)
+        max_pid = max(db_ids)
+        DELETED_SCAN_STATE["min_post_id"] = min_pid
+        DELETED_SCAN_STATE["max_post_id"] = max_pid
+        DELETED_SCAN_STATE["phase"] = "scanning_list"
+        DELETED_SCAN_STATE["message"] = f"1단계: 디시 목록 대조 중 (#{min_pid:,} ~ #{max_pid:,})..."
+
+        live_ids = set()
+        page = 1
+        max_pages = max(1200, (limit // 80) + 150)
+        past_min_batches = 0
+        consecutive_empty = 0
+
+        with ThreadPoolExecutor(max_workers=5) as ex:
+            while page <= max_pages and not DELETED_SCAN_STATE["stop_requested"]:
+                batch_pages = list(range(page, min(page + 10, max_pages + 1)))
+                results = list(ex.map(lambda p: _fetch_dc_list_ids(gallery_id, p), batch_pages))
+                batch_ids = []
+                for ids in results:
+                    if ids:
+                        batch_ids.extend(ids)
+                        live_ids.update(ids)
+                DELETED_SCAN_STATE["scanned_pages"] += len(batch_pages)
+                DELETED_SCAN_STATE["live_ids_found"] = len(live_ids)
+
+                if not batch_ids:
+                    consecutive_empty += 1
+                    if consecutive_empty >= 3:
+                        break
+                    time.sleep(2.0)
+                else:
+                    consecutive_empty = 0
+                    if min(batch_ids) < min_pid:
+                        past_min_batches += 1
+                        if past_min_batches >= 1:
+                            break
+
+                page += len(batch_pages)
+                time.sleep(0.2)
+
+        if DELETED_SCAN_STATE["stop_requested"]:
+            DELETED_SCAN_STATE["phase"] = "done"
+            DELETED_SCAN_STATE["message"] = "관리자 요청으로 스캔이 중단되었습니다."
+            return
+
+        candidates = sorted(db_id_set - live_ids, reverse=True)
+        DELETED_SCAN_STATE["candidates_found"] = len(candidates)
+        DELETED_SCAN_STATE["phase"] = "verifying"
+        DELETED_SCAN_STATE["message"] = f"2단계: 삭제 후보 {len(candidates):,}건 원문 정밀 검증 중..."
+
+        if candidates:
+            chunk_size = 30
+            with ThreadPoolExecutor(max_workers=6) as ex:
+                for i in range(0, len(candidates), chunk_size):
+                    if DELETED_SCAN_STATE["stop_requested"]:
+                        break
+                    chunk = candidates[i : i + chunk_size]
+                    checks = list(ex.map(lambda pid: check_dc_post_deleted(gallery_id, pid, timeout=4), chunk))
+                    confirmed_deleted = [pid for pid, res in zip(chunk, checks) if res is True]
+                    confirmed_alive = [pid for pid, res in zip(chunk, checks) if res is False]
+                    now_naive = datetime.now(KST).replace(tzinfo=None)
+
+                    if confirmed_deleted or confirmed_alive:
+                        with get_db() as conn:
+                            with conn.cursor() as cur:
+                                if confirmed_deleted:
+                                    cur.execute(
+                                        """
+                                        UPDATE dc_posts
+                                        SET is_deleted = TRUE,
+                                            deleted_at = %s,
+                                            last_checked_at = %s
+                                        WHERE post_id = ANY(%s) AND is_deleted = FALSE
+                                        """,
+                                        (now_naive, now_naive, confirmed_deleted),
+                                    )
+                                if confirmed_alive:
+                                    cur.execute(
+                                        """
+                                        UPDATE dc_posts
+                                        SET last_checked_at = %s
+                                        WHERE post_id = ANY(%s)
+                                        """,
+                                        (now_naive, confirmed_alive),
+                                    )
+                            conn.commit()
+
+                    DELETED_SCAN_STATE["verified_checked"] += len(chunk)
+                    DELETED_SCAN_STATE["verified_deleted"] += len(confirmed_deleted)
+                    DELETED_SCAN_STATE["message"] = (
+                        f"2단계: 검증 {DELETED_SCAN_STATE['verified_checked']:,}/{len(candidates):,}건 · "
+                        f"삭제 확정 {DELETED_SCAN_STATE['verified_deleted']:,}건 보관함 이동"
+                    )
+                    time.sleep(0.15)
+
+        DELETED_SCAN_STATE["phase"] = "done"
+        if DELETED_SCAN_STATE["stop_requested"]:
+            DELETED_SCAN_STATE["message"] = (
+                f"스캔 중단됨 (검증 {DELETED_SCAN_STATE['verified_checked']:,}건 중 "
+                f"삭제 확정 {DELETED_SCAN_STATE['verified_deleted']:,}건 보관함 이동 완료)"
+            )
+        else:
+            DELETED_SCAN_STATE["message"] = (
+                f"스캔 완료! 최근 {len(db_ids):,}건 중 삭제 확정 "
+                f"{DELETED_SCAN_STATE['verified_deleted']:,}건을 삭제글 보관함으로 이동했습니다."
+            )
+    except Exception as e:
+        DELETED_SCAN_STATE["phase"] = "error"
+        DELETED_SCAN_STATE["message"] = f"스캔 중 오류 발생: {e}"
+    finally:
+        DELETED_SCAN_STATE["is_running"] = False
+        DELETED_SCAN_STATE["finished_at"] = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+
+
+@app.post("/api/admin/deleted-scan/start")
+async def admin_start_deleted_scan(request: Request):
+    """관리자 전용: 최근 N개 게시글 삭제 여부 일괄 고속 스캔 시작"""
+    if not verify_admin(request):
+        raise HTTPException(status_code=401, detail="관리자 인증이 필요합니다.")
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:
+        pass
+    limit = max(1000, min(int(body.get("limit") or 100000), 200000))
+
+    with _DELETED_SCAN_LOCK:
+        if DELETED_SCAN_STATE["is_running"]:
+            return JSONResponse({"success": False, "message": "이미 삭제글 스캔이 진행 중입니다.", "state": DELETED_SCAN_STATE}, status_code=409)
+        DELETED_SCAN_STATE.update({
+            "is_running": True,
+            "stop_requested": False,
+            "phase": "loading_db",
+            "target_count": limit,
+            "min_post_id": 0,
+            "max_post_id": 0,
+            "scanned_pages": 0,
+            "live_ids_found": 0,
+            "candidates_found": 0,
+            "verified_checked": 0,
+            "verified_deleted": 0,
+            "started_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"),
+            "finished_at": None,
+            "message": f"최근 {limit:,}건 삭제글 스캔을 시작합니다...",
+        })
+        t = threading.Thread(target=_run_deleted_scan_worker, args=(limit,), daemon=True)
+        t.start()
+    return {"success": True, "message": f"최근 {limit:,}건 삭제글 스캔을 시작했습니다.", "state": DELETED_SCAN_STATE}
+
+
+@app.post("/api/admin/deleted-scan/stop")
+def admin_stop_deleted_scan(request: Request):
+    if not verify_admin(request):
+        raise HTTPException(status_code=401, detail="관리자 인증이 필요합니다.")
+    DELETED_SCAN_STATE["stop_requested"] = True
+    return {"success": True, "message": "스캔 중단 요청을 보냈습니다."}
+
+
+@app.get("/api/admin/deleted-scan/status")
+def admin_deleted_scan_status(request: Request):
+    if not verify_admin(request):
+        raise HTTPException(status_code=401, detail="관리자 인증이 필요합니다.")
+    return DELETED_SCAN_STATE
 
 
 

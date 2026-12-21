@@ -333,11 +333,30 @@
                             디시인사이드에서 삭제가 감지되어 일반 검색 뷰에서는 완전히 숨겨진 게시글들의 원본 제목·본문·식별코드 기록입니다.
                         </p>
                     </div>
-                    <button type="button" onclick="loadDeletedPosts(1)"
-                            class="self-end sm:self-auto p-1.5 px-2.5 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 border border-slate-200 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1">
-                        <i class="fa-solid fa-rotate-right"></i>
-                        <span>새로고침</span>
-                    </button>
+                    <div class="self-end sm:self-auto flex items-center gap-1.5">
+                        <button type="button" id="deletedScanStartBtn" onclick="startDeletedScan(100000)"
+                                class="p-1.5 px-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1">
+                            <i class="fa-solid fa-magnifying-glass-chart"></i>
+                            <span>최근 10만 개 일괄 스캔</span>
+                        </button>
+                        <button type="button" onclick="loadDeletedPosts(1)"
+                                class="p-1.5 px-2.5 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 border border-slate-200 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1">
+                            <i class="fa-solid fa-rotate-right"></i>
+                            <span>새로고침</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 10만 개 삭제글 일괄 스캔 진행률 박스 -->
+                <div id="deletedScanBox" class="hidden rounded-xl border border-rose-200 bg-rose-50/60 p-3 space-y-1.5 text-xs">
+                    <div class="flex items-center justify-between gap-2">
+                        <span id="deletedScanMsg" class="font-bold text-rose-800">스캔 준비 중...</span>
+                        <button type="button" id="deletedScanStopBtn" onclick="stopDeletedScan()"
+                                class="hidden px-2 py-0.5 rounded-md bg-white border border-rose-300 text-rose-700 hover:bg-rose-100 text-[11px] font-bold cursor-pointer">
+                            중단
+                        </button>
+                    </div>
+                    <div id="deletedScanStats" class="text-[11px] text-slate-600 font-mono"></div>
                 </div>
 
                 <!-- 검색 및 수동 삭제글 전환 바 -->
@@ -679,6 +698,7 @@
                 if (secDeleted) secDeleted.classList.remove('hidden');
                 if (tabDeleted) tabDeleted.className = activeClass;
                 loadDeletedPosts(1);
+                pollDeletedScanStatus();
             } else if (tab === 'activity') {
                 if (secActivity) secActivity.classList.remove('hidden');
                 if (tabActivity) tabActivity.className = activeClass;
@@ -1290,6 +1310,64 @@
         // ================= 삭제글 보관함 관리 (잊힐 권리 & 증거 보존) =================
         let deletedPage = 1;
         let deletedQuery = '';
+        let deletedScanTimer = null;
+
+        async function startDeletedScan(limit = 100000) {
+            if (!confirm(`최근 ${limit.toLocaleString()}개 미삭제 게시글을 디시 목록과 대조해 삭제된 글을 모두 보관함으로 이동합니다.\n(2단계 고속 검증 · 약 4~5분 소요)\n\n시작하시겠습니까?`)) return;
+            try {
+                const res = await fetch('/api/admin/deleted-scan/start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ limit: limit })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    alert(data.message || '스캔을 시작하지 못했습니다.');
+                }
+                pollDeletedScanStatus();
+            } catch (e) {
+                alert('스캔 시작 요청 중 오류가 발생했습니다.');
+            }
+        }
+
+        async function stopDeletedScan() {
+            try {
+                await fetch('/api/admin/deleted-scan/stop', { method: 'POST' });
+                pollDeletedScanStatus();
+            } catch (e) {}
+        }
+
+        async function pollDeletedScanStatus() {
+            const box = document.getElementById('deletedScanBox');
+            const msgEl = document.getElementById('deletedScanMsg');
+            const statsEl = document.getElementById('deletedScanStats');
+            const startBtn = document.getElementById('deletedScanStartBtn');
+            const stopBtn = document.getElementById('deletedScanStopBtn');
+            if (!box) return;
+            try {
+                const res = await fetch('/api/admin/deleted-scan/status');
+                if (!res.ok) return;
+                const st = await res.json();
+                if (st.phase === 'idle' && !st.is_running) {
+                    box.classList.add('hidden');
+                    return;
+                }
+                box.classList.remove('hidden');
+                if (msgEl) msgEl.innerText = st.message || '스캔 진행 중...';
+                if (statsEl) {
+                    statsEl.innerText = `스캔 페이지: ${(st.scanned_pages || 0).toLocaleString()}p · 생존 확인: ${(st.live_ids_found || 0).toLocaleString()}건 · 삭제 후보: ${(st.candidates_found || 0).toLocaleString()}건 · 검증: ${(st.verified_checked || 0).toLocaleString()}건 · 삭제 확정: ${(st.verified_deleted || 0).toLocaleString()}건`;
+                }
+                if (startBtn) startBtn.disabled = Boolean(st.is_running);
+                if (stopBtn) stopBtn.classList.toggle('hidden', !st.is_running);
+
+                if (deletedScanTimer) clearTimeout(deletedScanTimer);
+                if (st.is_running) {
+                    deletedScanTimer = setTimeout(pollDeletedScanStatus, 2500);
+                } else if (st.phase === 'done') {
+                    loadDeletedPosts(1, false);
+                }
+            } catch (e) {}
+        }
 
         function searchDeletedPosts(e) {
             e.preventDefault();

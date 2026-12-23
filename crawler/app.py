@@ -3182,6 +3182,66 @@ TIMEMACHINE_MILESTONES = [
 ]
 
 
+_TM_DELETED_CACHE = {"ts": 0.0, "ids": set()}
+
+
+def _get_tm_deleted_ids() -> set[int]:
+    """PostgreSQL timemachine_deleted_posts에서 삭제 확정된 타임머신 글 번호 집합 로드 (30초 캐시)"""
+    now_ts = time.time()
+    if (now_ts - _TM_DELETED_CACHE["ts"]) < 30:
+        return _TM_DELETED_CACHE["ids"]
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS timemachine_deleted_posts (
+                        post_id BIGINT PRIMARY KEY,
+                        deleted_at TIMESTAMP WITHOUT TIME ZONE NOT NULL
+                    )
+                """)
+                conn.commit()
+                cur.execute("SELECT post_id FROM timemachine_deleted_posts")
+                ids = {int(r[0]) for r in cur.fetchall()}
+        _TM_DELETED_CACHE["ts"] = now_ts
+        _TM_DELETED_CACHE["ids"] = ids
+        return ids
+    except Exception:
+        return _TM_DELETED_CACHE["ids"]
+
+
+def _mark_tm_post_deleted(post_id: int):
+    """디시 원본 삭제가 확인된 타임머신 글을 PostgreSQL + 전용 SQLite 양쪽에 영구 숨김 기록"""
+    pid = int(post_id)
+    now_naive = datetime.now(KST).replace(tzinfo=None)
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS timemachine_deleted_posts (
+                        post_id BIGINT PRIMARY KEY,
+                        deleted_at TIMESTAMP WITHOUT TIME ZONE NOT NULL
+                    )
+                """)
+                cur.execute(
+                    "INSERT INTO timemachine_deleted_posts (post_id, deleted_at) VALUES (%s, %s) ON CONFLICT (post_id) DO NOTHING",
+                    (pid, now_naive),
+                )
+            conn.commit()
+        _TM_DELETED_CACHE["ids"].add(pid)
+    except Exception:
+        pass
+
+    full_path = next((p for p in _TM_FULL_CANDIDATES if p and os.path.exists(p)), "")
+    if full_path:
+        try:
+            wconn = sqlite3.connect(full_path, timeout=5.0)
+            wconn.execute("UPDATE posts SET is_deleted = 1 WHERE post_id = ?", (pid,))
+            wconn.commit()
+            wconn.close()
+        except Exception:
+            pass
+
+
 def _open_timemachine_db():
     """(conn, has_full_archive) 반환. 전용 timemachine DB 우선, 없으면 history DB 폴백."""
     full_path = next((p for p in _TM_FULL_CANDIDATES if p and os.path.exists(p)), "")
@@ -3297,6 +3357,12 @@ def api_timemachine_search(
     base_params: list = [TIMEMACHINE_CUTOFF]
     if has_full:
         base_wheres.append("is_deleted = 0")
+    tm_del_ids = _get_tm_deleted_ids()
+    if tm_del_ids:
+        # 최대 500개까지 SQL IN 제외 (초과 시 후처리)
+        del_list = sorted(tm_del_ids)[:500]
+        base_wheres.append(f"post_id NOT IN ({','.join(['?'] * len(del_list))})")
+        base_params.extend(del_list)
 
     if date_s and re.match(r"^\d{4}-\d{2}-\d{2}$", date_s):
         base_wheres.append("created_at >= ? AND created_at <= ?")
@@ -3470,7 +3536,13 @@ def api_timemachine_search(
 
 @app.get("/api/timemachine/post/{post_id}")
 def api_timemachine_post(post_id: int):
-    """센갤 타임머신 게시글 본문 + 댓글 조회 (로컬 DB 우선, 미수집 시 실시간 보충)"""
+    """센갤 타임머신 게시글 본문 + 댓글 조회 (클릭 시 디시 원본 삭제 여부 실시간 검증 및 자동 숨김)"""
+    if post_id in _get_tm_deleted_ids():
+        return JSONResponse(
+            {"ok": False, "deleted": True, "error": "디시인사이드 원본에서 삭제되어 타임머신에서 숨김 처리된 게시글입니다."},
+            status_code=410,
+        )
+
     conn, has_full = _open_timemachine_db()
     if conn is None:
         return JSONResponse({"ok": False, "error": "타임머신 DB가 연결되어 있지 않습니다."}, status_code=503)
@@ -3479,16 +3551,21 @@ def api_timemachine_post(post_id: int):
         if has_full:
             row = conn.execute(
                 """
-                SELECT post_id, title, content, nickname, author_code, created_at, reply_count, view_count, recommend_count, fetched
+                SELECT post_id, title, content, nickname, author_code, created_at, reply_count, view_count, recommend_count, fetched, is_deleted
                 FROM posts
                 WHERE post_id = ? AND created_at <= ?
                 """,
                 (post_id, TIMEMACHINE_CUTOFF),
             ).fetchone()
+            if row and row[10]:
+                return JSONResponse(
+                    {"ok": False, "deleted": True, "error": "디시인사이드 원본에서 삭제되어 타임머신에서 숨김 처리된 게시글입니다."},
+                    status_code=410,
+                )
         else:
             row = conn.execute(
                 """
-                SELECT post_id, title, '', nickname, author_code, created_at, reply_count, view_count, recommend_count, 0
+                SELECT post_id, title, '', nickname, author_code, created_at, reply_count, view_count, recommend_count, 0, 0
                 FROM posts
                 WHERE post_id = ? AND created_at <= ?
                 """,
@@ -3496,6 +3573,15 @@ def api_timemachine_post(post_id: int):
             ).fetchone()
         if not row:
             return JSONResponse({"ok": False, "error": "타임머신 구간(#1 ~ 2026-03-26)에 없는 게시글입니다."}, status_code=404)
+
+        # 메인 아카이브와 동일하게 클릭 시 디시 원본 삭제 여부 실시간 확인 (잊힐 권리 보호)
+        dc_deleted = check_dc_post_deleted("rescene1", post_id, timeout=4)
+        if dc_deleted is True:
+            _mark_tm_post_deleted(post_id)
+            return JSONResponse(
+                {"ok": False, "deleted": True, "error": "디시인사이드 원본에서 삭제된 게시글입니다. 타임머신 목록에서도 즉시 숨김 처리했습니다."},
+                status_code=410,
+            )
 
         body = row[2] or ""
         fetched_flag = bool(row[9])

@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import time
 import html
 import re
@@ -3154,6 +3155,335 @@ def admin_deleted_scan_status(request: Request):
     if not verify_admin(request):
         raise HTTPException(status_code=401, detail="관리자 인증이 필요합니다.")
     return DELETED_SCAN_STATE
+
+
+# ==================== 센갤 타임머신 (#1 ~ 2026-03-26 데뷔 2주년) ====================
+TIMEMACHINE_CUTOFF = "2026-03-26 23:59:59"
+_APP_BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_TM_FULL_CANDIDATES = [
+    os.getenv("TIMEMACHINE_DB_PATH", "").strip(),
+    "/home/ubuntu/timemachine_20260326.db",
+    os.path.join(_APP_BASE_DIR, "scratch", "timemachine_20260326.db"),
+]
+_TM_FALLBACK_CANDIDATES = [
+    os.getenv("HISTORY_DB_PATH", "").strip(),
+    "/home/ubuntu/rescene1_history.db",
+    os.path.join(_APP_BASE_DIR, "scratch", "rescene1_history.db"),
+]
+
+TIMEMACHINE_MILESTONES = [
+    {"label": "개설 첫날", "date": "2024-03-05", "desc": "#1 첫 글"},
+    {"label": "정식 데뷔일", "date": "2024-03-26", "desc": "RESCENE 데뷔"},
+    {"label": "미니1집", "date": "2024-08-27", "desc": "SCENEDROME"},
+    {"label": "미니2집", "date": "2025-02-05", "desc": "Glow Up"},
+    {"label": "데뷔 1주년", "date": "2025-03-26", "desc": "1주년 축하"},
+    {"label": "미니3집", "date": "2025-11-25", "desc": "lip bomb"},
+    {"label": "피클볼 떡밥", "date": "2026-01-15", "desc": "피클볼 사건"},
+    {"label": "데뷔 2주년", "date": "2026-03-26", "desc": "2주년 마감"},
+]
+
+
+def _open_timemachine_db():
+    """(conn, has_full_archive) 반환. 전용 timemachine DB 우선, 없으면 history DB 폴백."""
+    full_path = next((p for p in _TM_FULL_CANDIDATES if p and os.path.exists(p)), "")
+    if full_path:
+        conn = sqlite3.connect(f"file:{full_path}?mode=ro", uri=True, timeout=3.0)
+        conn.execute("PRAGMA query_only = ON;")
+        return conn, True
+    fb_path = next((p for p in _TM_FALLBACK_CANDIDATES if p and os.path.exists(p)), "")
+    if fb_path:
+        conn = sqlite3.connect(f"file:{fb_path}?mode=ro", uri=True, timeout=3.0)
+        conn.execute("PRAGMA query_only = ON;")
+        return conn, False
+    return None, False
+
+
+def _fetch_mobile_post_and_comments(post_id: int) -> tuple[str, list]:
+    """타임머신 DB에 본문/댓글이 아직 없는 경우 m.dcinside.com에서 실시간 1건 로드"""
+    url = f"https://m.dcinside.com/board/rescene1/{post_id}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": UA_M,
+            "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8",
+            "Referer": "https://m.dcinside.com/board/rescene1",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=7) as resp:
+            h = resp.read().decode("utf-8", errors="ignore")
+    except Exception:
+        return "", []
+
+    body = ""
+    body_m = re.search(
+        r'<div class="thum-txtin"[^>]*>(.*?)(?:<div class="reco-search"|<div class="comment|<div class="gallview-btn|<div class="user-info|$)',
+        h,
+        re.DOTALL,
+    )
+    if not body_m:
+        body_m = re.search(r'<div class="writing_view_box"[^>]*>(.*?)</div>', h, re.DOTALL)
+    if body_m:
+        clean = re.sub(r"<script.*?</script>", "", body_m.group(1), flags=re.DOTALL | re.I)
+        clean = re.sub(r"<style.*?</style>", "", clean, flags=re.DOTALL | re.I)
+        clean = re.sub(r"<br\s*/?>", "\n", clean, flags=re.I)
+        clean = re.sub(r"</?(p|div)[^>]*>", "\n", clean, flags=re.I)
+        txt = html.unescape(re.sub(r"<[^>]+>", " ", clean))
+        txt = re.sub(r"[ \t]+", " ", txt)
+        body = re.sub(r"\n\s*\n+", "\n\n", txt).strip()
+
+    comments = []
+    for m in re.finditer(r'<li[^>]*class="([^"]*comment[^"]*)"([^>]*)>(.*?)</li>', h, re.DOTALL):
+        cls, attrs, inner = m.group(1), m.group(2), m.group(3)
+        no_m = re.search(r'\bno="(\d+)"', attrs)
+        if not no_m:
+            continue
+        nick_m = re.search(r'class="nick"[^>]*>(.*?)</(?:button|span|a)>', inner, re.DOTALL)
+        nick = html.unescape(re.sub(r"<[^>]+>", "", nick_m.group(1))).strip() if nick_m else "ㅇㅇ"
+        acode = ""
+        info_m = re.search(r'data-info=([^\s"\'>]+)', inner)
+        if info_m:
+            acode = info_m.group(1).strip()
+        if not acode:
+            gal_m = re.search(r'/gallog/([A-Za-z0-9_.-]+)', inner)
+            if gal_m:
+                acode = gal_m.group(1).strip()
+        if not acode:
+            ip_m = re.search(r'class="ip"[^>]*>\(?([0-9]+\.[0-9]+)\)?', inner)
+            if ip_m:
+                acode = ip_m.group(1).strip()
+        txt_m = re.search(r'<p class="txt"[^>]*>(.*?)</p>', inner, re.DOTALL)
+        if txt_m:
+            raw_t = re.sub(r"<br\s*/?>", "\n", txt_m.group(1), flags=re.I)
+            ctxt = re.sub(r"[ \t]+", " ", html.unescape(re.sub(r"<[^>]+>", " ", raw_t))).strip()
+        elif "dccon" in inner or "img" in inner:
+            ctxt = "[디시콘/이미지]"
+        else:
+            ctxt = ""
+        dt_m = re.search(r'<span class="date"[^>]*>(.*?)</span>', inner, re.DOTALL)
+        comments.append({
+            "comment_id": int(no_m.group(1)),
+            "nickname": nick,
+            "author_code": acode,
+            "content": ctxt,
+            "created_at": dt_m.group(1).strip() if dt_m else "",
+            "is_reply": "comment-add" in cls,
+        })
+    return body, comments
+
+
+@app.get("/api/timemachine/search")
+def api_timemachine_search(
+    q: str = Query(""),
+    target: str = Query("all"),
+    date: str = Query(""),
+    start_date: str = Query(""),
+    end_date: str = Query(""),
+    sort: str = Query("oldest"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(30, ge=1, le=50),
+):
+    """센갤 타임머신(#1 ~ 2026-03-26 데뷔 2주년) 전용 독립 검색 및 날짜 점프 API"""
+    conn, has_full = _open_timemachine_db()
+    if conn is None:
+        return JSONResponse({"ok": False, "error": "타임머신 DB가 연결되어 있지 않습니다."}, status_code=503)
+
+    kw = (q or "").strip()
+    date_s = (date or "").strip()
+    s_date = (start_date or "").strip()
+    e_date = (end_date or "").strip()
+    offset = (page - 1) * page_size
+
+    wheres = ["created_at <= ?"]
+    params: list = [TIMEMACHINE_CUTOFF]
+    if has_full:
+        wheres.append("is_deleted = 0")
+
+    if date_s and re.match(r"^\d{4}-\d{2}-\d{2}$", date_s):
+        wheres.append("created_at >= ? AND created_at <= ?")
+        params.extend([f"{date_s} 00:00:00", f"{date_s} 23:59:59"])
+    else:
+        if s_date and re.match(r"^\d{4}-\d{2}-\d{2}$", s_date):
+            wheres.append("created_at >= ?")
+            params.append(f"{s_date} 00:00:00")
+        if e_date and re.match(r"^\d{4}-\d{2}-\d{2}$", e_date):
+            wheres.append("created_at <= ?")
+            params.append(f"{e_date} 23:59:59")
+
+    if kw:
+        terms = [t.strip() for t in re.split(r"\s+", kw) if t.strip()][:4]
+        for t in terms:
+            pat = f"%{t}%"
+            if target == "title":
+                wheres.append("title LIKE ?")
+                params.append(pat)
+            elif target == "content" and has_full:
+                wheres.append("content LIKE ?")
+                params.append(pat)
+            elif target == "comment" and has_full:
+                wheres.append("post_id IN (SELECT post_id FROM comments WHERE content LIKE ? OR nickname LIKE ?)")
+                params.extend([pat, pat])
+            elif target == "nick":
+                wheres.append("nickname LIKE ?")
+                params.append(pat)
+            elif target == "code":
+                wheres.append("author_code LIKE ?")
+                params.append(pat)
+            else:
+                if has_full:
+                    wheres.append("(title LIKE ? OR content LIKE ? OR nickname LIKE ?)")
+                    params.extend([pat, pat, pat])
+                else:
+                    wheres.append("(title LIKE ? OR nickname LIKE ?)")
+                    params.extend([pat, pat])
+
+    order_map = {
+        "oldest": "post_id ASC",
+        "recent": "post_id DESC",
+        "recommends": "recommend_count DESC, reply_count DESC, post_id ASC",
+        "replies": "reply_count DESC, recommend_count DESC, post_id ASC",
+        "views": "view_count DESC, post_id ASC",
+    }
+    order_sql = order_map.get(sort, "post_id ASC")
+    where_sql = " AND ".join(wheres)
+
+    try:
+        total_archive = conn.execute(
+            "SELECT COUNT(*) FROM posts WHERE created_at <= ?" + (" AND is_deleted = 0" if has_full else ""),
+            (TIMEMACHINE_CUTOFF,),
+        ).fetchone()[0]
+        total_count = conn.execute(f"SELECT COUNT(*) FROM posts WHERE {where_sql}", tuple(params)).fetchone()[0]
+        if has_full:
+            rows = conn.execute(
+                f"""
+                SELECT post_id, title, content, nickname, author_code, created_at, reply_count, view_count, recommend_count, fetched
+                FROM posts
+                WHERE {where_sql}
+                ORDER BY {order_sql}
+                LIMIT ? OFFSET ?
+                """,
+                tuple(params + [page_size, offset]),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                f"""
+                SELECT post_id, title, '' AS content, nickname, author_code, created_at, reply_count, view_count, recommend_count, 0 AS fetched
+                FROM posts
+                WHERE {where_sql}
+                ORDER BY {order_sql}
+                LIMIT ? OFFSET ?
+                """,
+                tuple(params + [page_size, offset]),
+            ).fetchall()
+    finally:
+        conn.close()
+
+    posts = []
+    for r in rows:
+        preview = (r[2] or "").replace("\n", " ").strip()[:120]
+        posts.append({
+            "post_id": r[0],
+            "title": r[1],
+            "preview": preview,
+            "nickname": r[3] or "ㅇㅇ",
+            "author_code": r[4] or "",
+            "created_at": r[5],
+            "reply_count": r[6],
+            "view_count": r[7],
+            "recommend_count": r[8],
+            "has_local_body": bool(r[9]),
+            "url": f"https://gall.dcinside.com/mgallery/board/view/?id=rescene1&no={r[0]}",
+        })
+
+    return {
+        "ok": True,
+        "has_full_archive": has_full,
+        "cutoff_date": "2026-03-26",
+        "total_archive": total_archive,
+        "total_count": total_count,
+        "page": page,
+        "has_next": (offset + page_size) < total_count,
+        "milestones": TIMEMACHINE_MILESTONES,
+        "posts": posts,
+    }
+
+
+@app.get("/api/timemachine/post/{post_id}")
+def api_timemachine_post(post_id: int):
+    """센갤 타임머신 게시글 본문 + 댓글 조회 (로컬 DB 우선, 미수집 시 실시간 보충)"""
+    conn, has_full = _open_timemachine_db()
+    if conn is None:
+        return JSONResponse({"ok": False, "error": "타임머신 DB가 연결되어 있지 않습니다."}, status_code=503)
+
+    try:
+        if has_full:
+            row = conn.execute(
+                """
+                SELECT post_id, title, content, nickname, author_code, created_at, reply_count, view_count, recommend_count, fetched
+                FROM posts
+                WHERE post_id = ? AND created_at <= ?
+                """,
+                (post_id, TIMEMACHINE_CUTOFF),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                """
+                SELECT post_id, title, '', nickname, author_code, created_at, reply_count, view_count, recommend_count, 0
+                FROM posts
+                WHERE post_id = ? AND created_at <= ?
+                """,
+                (post_id, TIMEMACHINE_CUTOFF),
+            ).fetchone()
+        if not row:
+            return JSONResponse({"ok": False, "error": "타임머신 구간(#1 ~ 2026-03-26)에 없는 게시글입니다."}, status_code=404)
+
+        body = row[2] or ""
+        fetched_flag = bool(row[9])
+        comments = []
+        if has_full and fetched_flag:
+            crows = conn.execute(
+                """
+                SELECT comment_id, nickname, author_code, content, created_at, is_reply
+                FROM comments
+                WHERE post_id = ?
+                ORDER BY comment_id ASC
+                """,
+                (post_id,),
+            ).fetchall()
+            comments = [
+                {
+                    "comment_id": cr[0],
+                    "nickname": cr[1] or "ㅇㅇ",
+                    "author_code": cr[2] or "",
+                    "content": cr[3] or "",
+                    "created_at": cr[4] or "",
+                    "is_reply": bool(cr[5]),
+                }
+                for cr in crows
+            ]
+    finally:
+        conn.close()
+
+    source = "timemachine_db"
+    if not fetched_flag:
+        body, comments = _fetch_mobile_post_and_comments(post_id)
+        source = "dcinside_live"
+
+    return {
+        "ok": True,
+        "source": source,
+        "post_id": row[0],
+        "title": row[1],
+        "content": body,
+        "nickname": row[3] or "ㅇㅇ",
+        "author_code": row[4] or "",
+        "created_at": row[5],
+        "reply_count": row[6],
+        "view_count": row[7],
+        "recommend_count": row[8],
+        "url": f"https://gall.dcinside.com/mgallery/board/view/?id=rescene1&no={row[0]}",
+        "comments": comments,
+    }
 
 
 

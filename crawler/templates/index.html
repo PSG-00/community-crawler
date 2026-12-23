@@ -66,34 +66,41 @@
             </div>
         </div>
 
-        <!-- 3분할 네비게이션 탭 -->
+        <!-- 4분할 네비게이션 탭 -->
         <div class="max-w-4xl mx-auto px-2.5 pt-1.5 pb-2">
-            <div class="grid grid-cols-3 p-1 bg-indigo-900/60 backdrop-blur-xs rounded-xl border border-indigo-600/50 text-xs sm:text-sm font-semibold">
+            <div class="grid grid-cols-4 p-1 bg-indigo-900/60 backdrop-blur-xs rounded-xl border border-indigo-600/50 text-[11px] sm:text-sm font-semibold">
                 <!-- 탭 1: 아카이브 검색 -->
                 <button type="button" id="tabBtnSearch" onclick="switchMainTab('search')"
-                        class="w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap {% if active_tab not in ('topics', 'si', 'stats') %}bg-white text-indigo-700 shadow-sm font-bold{% else %}text-indigo-200 hover:text-white font-medium{% endif %}">
-                    <i class="fa-solid fa-magnifying-glass text-xs"></i>
+                        class="w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1 whitespace-nowrap {% if active_tab not in ('topics', 'si', 'stats', 'timemachine') %}bg-white text-indigo-700 shadow-sm font-bold{% else %}text-indigo-200 hover:text-white font-medium{% endif %}">
+                    <i class="fa-solid fa-magnifying-glass text-[11px] sm:text-xs"></i>
                     <span>게시글 검색</span>
                 </button>
 
                 <!-- 탭 2: 실시간 트렌드 -->
                 <button type="button" id="tabBtnTopics" onclick="switchMainTab('topics')"
-                        class="w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap {% if active_tab == 'topics' %}bg-white text-indigo-700 shadow-sm font-bold{% else %}text-indigo-200 hover:text-white font-medium{% endif %}">
-                    <span class="relative flex h-2 w-2">
+                        class="w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1 whitespace-nowrap {% if active_tab == 'topics' %}bg-white text-indigo-700 shadow-sm font-bold{% else %}text-indigo-200 hover:text-white font-medium{% endif %}">
+                    <span class="relative flex h-2 w-2 shrink-0">
                         <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75"></span>
                         <span class="relative inline-flex rounded-full h-2 w-2 bg-amber-400"></span>
                     </span>
-                    <span>실시간 트렌드</span>
+                    <span>트렌드</span>
                     {% if recent_topics %}
-                    <span class="text-[10px] bg-amber-400 text-indigo-950 font-bold px-1.5 py-0.2 rounded-full font-mono">{{ recent_topics|length }}</span>
+                    <span class="hidden sm:inline text-[10px] bg-amber-400 text-indigo-950 font-bold px-1.5 py-0.2 rounded-full font-mono">{{ recent_topics|length }}</span>
                     {% endif %}
                 </button>
 
                 <!-- 탭 3: 아카이브 통계 -->
                 <button type="button" id="tabBtnStats" onclick="switchMainTab('stats')"
-                        class="w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap {% if active_tab in ('stats', 'si') %}bg-white text-indigo-700 shadow-sm font-bold{% else %}text-indigo-200 hover:text-white font-medium{% endif %}">
-                    <i class="fa-solid fa-chart-column text-xs text-sky-300"></i>
-                    <span>아카이브 통계</span>
+                        class="w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1 whitespace-nowrap {% if active_tab in ('stats', 'si') %}bg-white text-indigo-700 shadow-sm font-bold{% else %}text-indigo-200 hover:text-white font-medium{% endif %}">
+                    <i class="fa-solid fa-chart-column text-[11px] sm:text-xs text-sky-300"></i>
+                    <span>통계</span>
+                </button>
+
+                <!-- 탭 4: 센갤 타임머신 -->
+                <button type="button" id="tabBtnTimemachine" onclick="switchMainTab('timemachine')"
+                        class="w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1 whitespace-nowrap {% if active_tab == 'timemachine' %}bg-white text-indigo-700 shadow-sm font-bold{% else %}text-indigo-200 hover:text-white font-medium{% endif %}">
+                    <i class="fa-solid fa-clock-rotate-left text-[11px] sm:text-xs text-amber-300"></i>
+                    <span>타임머신</span>
                 </button>
             </div>
         </div>
@@ -539,7 +546,103 @@
             </div>
         </div>
 
+        <!-- ========================================================= -->
+        <!-- 뷰 5: 센갤 타임머신 (#1 ~ 2026-03-26 데뷔 2주년 영구 박물관) -->
+        <!-- ========================================================= -->
+        <div id="viewTimemachine" class="{% if active_tab != 'timemachine' %}hidden{% endif %} space-y-3.5">
+            <div class="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl p-4 sm:p-5 shadow-sm border border-indigo-800/60">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span class="text-lg">🕰️</span>
+                            <h2 class="text-base sm:text-lg font-extrabold tracking-tight">센갤 타임머신</h2>
+                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/30">2024.03.05 ~ 2026.03.26</span>
+                        </div>
+                        <p class="text-xs text-indigo-200/90 mt-1">
+                            개설 첫 글(<span class="font-mono text-amber-300">#1</span>)부터 데뷔 2주년(<span class="font-mono text-amber-300">#45718</span>)까지 39,024건의 고대 센갤 기록을 영구 보존합니다.
+                        </p>
+                    </div>
+                    <div id="tmArchiveBadge" class="text-[11px] font-mono bg-white/10 px-2.5 py-1.5 rounded-xl border border-white/10 text-indigo-100 self-start sm:self-auto">
+                        불러오는 중...
+                    </div>
+                </div>
+
+                <!-- 주요 역사 날짜 바로가기 -->
+                <div id="tmMilestones" class="flex flex-wrap gap-1.5 mt-3 pt-3 border-t border-white/10"></div>
+            </div>
+
+            <!-- 타임머신 전용 독립 검색바 -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-2xs space-y-2.5">
+                <form onsubmit="searchTimemachine(event)" class="flex rounded-xl bg-slate-100 border border-slate-300 focus-within:ring-2 focus-within:ring-indigo-500 overflow-hidden">
+                    <select id="tmTarget" class="bg-slate-200/70 border-r border-slate-300 text-slate-700 text-xs sm:text-sm font-semibold px-2 sm:px-3 py-2.5 focus:outline-none shrink-0 cursor-pointer">
+                        <option value="all">제목+본문</option>
+                        <option value="title">제목</option>
+                        <option value="content">본문</option>
+                        <option value="comment">댓글</option>
+                        <option value="nick">닉네임</option>
+                        <option value="code">식별코드</option>
+                    </select>
+                    <input type="text" id="tmQuery" placeholder="타임머신 내 키워드 검색 (비워두면 날짜별 전체 보기)"
+                           class="flex-1 min-w-0 bg-transparent px-3 py-2.5 text-xs sm:text-sm text-slate-800 focus:outline-none">
+                    <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs sm:text-sm px-4 py-2.5 transition cursor-pointer shrink-0">
+                        검색
+                    </button>
+                </form>
+
+                <div class="flex flex-wrap items-center gap-2 text-xs">
+                    <div class="flex items-center gap-1.5">
+                        <span class="text-slate-500 font-semibold">날짜 점프:</span>
+                        <input type="date" id="tmDate" min="2024-03-05" max="2026-03-26" onchange="loadTimemachine(1, false)"
+                               class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:border-indigo-500">
+                        <button type="button" onclick="clearTmDate()" class="text-[11px] text-slate-500 hover:text-rose-600 px-1.5 py-1 cursor-pointer">초기화</button>
+                    </div>
+                    <div class="flex items-center gap-1.5 ml-auto">
+                        <select id="tmSort" onchange="loadTimemachine(1, false)"
+                                class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:border-indigo-500 cursor-pointer">
+                            <option value="oldest">과거순 (#1부터)</option>
+                            <option value="recent">최신순 (2주년부터)</option>
+                            <option value="recommends">추천 많은순</option>
+                            <option value="replies">댓글 많은순</option>
+                            <option value="views">조회수순</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 타임머신 결과 요약 & 리스트 -->
+            <div class="flex items-center justify-between px-1 text-xs text-slate-500">
+                <span id="tmResultCount">타임머신을 준비하는 중...</span>
+            </div>
+            <div id="tmPostList" class="space-y-2"></div>
+            <div id="tmMoreWrap" class="hidden text-center pt-1 pb-4">
+                <button type="button" onclick="loadTimemachine(tmPage + 1, true)"
+                        class="bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-bold text-xs sm:text-sm px-5 py-2.5 rounded-xl shadow-2xs transition cursor-pointer">
+                    더 보기 ▼
+                </button>
+            </div>
+        </div>
+
     </main>
+
+    <!-- 타임머신 원문 + 댓글 열람 모달 -->
+    <div id="tmPostModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4" onclick="if(event.target===this) closeTmPostModal()">
+        <div class="bg-white w-full max-w-2xl max-h-[88vh] rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+            <div class="px-4 py-3 bg-slate-900 text-white flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                    <div id="tmModalTitle" class="text-sm sm:text-base font-bold break-words">불러오는 중...</div>
+                    <div id="tmModalMeta" class="text-[11px] text-slate-300 font-mono mt-0.5"></div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <a id="tmModalDcLink" href="#" target="_blank" rel="noopener"
+                       class="text-[11px] bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-2.5 py-1 rounded-lg transition">디시 원문 ↗</a>
+                    <button type="button" onclick="closeTmPostModal()" class="text-slate-300 hover:text-white p-1 cursor-pointer">
+                        <i class="fa-solid fa-xmark text-lg"></i>
+                    </button>
+                </div>
+            </div>
+            <div id="tmModalBody" class="flex-1 overflow-y-auto p-4 space-y-4 text-xs sm:text-sm text-slate-800"></div>
+        </div>
+    </div>
 
     <!-- 멤버시/데뷔시 참여자 활동맵 모달 -->
     <div id="siParticipantsModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4" onclick="if (event.target === this) closeSiParticipants()">
@@ -574,20 +677,24 @@
             const viewTopics = document.getElementById('viewTopics');
             const viewSi = document.getElementById('viewMemberSi');
             const viewStats = document.getElementById('viewStats');
+            const viewTm = document.getElementById('viewTimemachine');
             const btnSearch = document.getElementById('tabBtnSearch');
             const btnTopics = document.getElementById('tabBtnTopics');
             const btnStats = document.getElementById('tabBtnStats');
+            const btnTm = document.getElementById('tabBtnTimemachine');
 
-            const activeCls = "w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap bg-white text-indigo-700 shadow-sm font-bold text-xs sm:text-sm";
-            const inactiveCls = "w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap text-indigo-200 hover:text-white font-medium text-xs sm:text-sm";
+            const activeCls = "w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1 whitespace-nowrap bg-white text-indigo-700 shadow-sm font-bold text-[11px] sm:text-sm";
+            const inactiveCls = "w-full py-2 sm:py-2.5 rounded-lg transition-all flex items-center justify-center gap-1 whitespace-nowrap text-indigo-200 hover:text-white font-medium text-[11px] sm:text-sm";
 
             if (viewSearch) viewSearch.classList.add('hidden');
             if (viewTopics) viewTopics.classList.add('hidden');
             if (viewSi) viewSi.classList.add('hidden');
             if (viewStats) viewStats.classList.add('hidden');
+            if (viewTm) viewTm.classList.add('hidden');
             if (btnSearch) btnSearch.className = inactiveCls;
             if (btnTopics) btnTopics.className = inactiveCls;
             if (btnStats) btnStats.className = inactiveCls;
+            if (btnTm) btnTm.className = inactiveCls;
 
             if (tab === 'topics') {
                 if (viewTopics) viewTopics.classList.remove('hidden');
@@ -603,10 +710,15 @@
                 if (btnStats) btnStats.className = activeCls;
                 if (window.location.hash !== '#stats') history.replaceState(null, '', '#stats');
                 if (!archiveStatsLoaded) loadArchiveStats(currentStatsDays);
+            } else if (tab === 'timemachine') {
+                if (viewTm) viewTm.classList.remove('hidden');
+                if (btnTm) btnTm.className = activeCls;
+                if (window.location.hash !== '#timemachine') history.replaceState(null, '', '#timemachine');
+                if (!tmLoaded) loadTimemachine(1, false);
             } else {
                 if (viewSearch) viewSearch.classList.remove('hidden');
                 if (btnSearch) btnSearch.className = activeCls;
-                if (['#topics', '#si', '#stats'].includes(window.location.hash)) {
+                if (['#topics', '#si', '#stats', '#timemachine'].includes(window.location.hash)) {
                     history.replaceState(null, '', window.location.pathname + window.location.search);
                 }
             }
@@ -1380,6 +1492,8 @@
                 switchMainTab('si');
             } else if (window.location.hash === '#stats' || '{{ active_tab }}' === 'stats') {
                 switchMainTab('stats');
+            } else if (window.location.hash === '#timemachine' || '{{ active_tab }}' === 'timemachine') {
+                switchMainTab('timemachine');
             }
         });
 
@@ -2009,6 +2123,174 @@
     </div>
 
     <script>
+        // ==================== 센갤 타임머신 JS ====================
+        let tmLoaded = false;
+        let tmPage = 1;
+
+        function escTm(v) {
+            return String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        function jumpTmDate(dateStr) {
+            const dInp = document.getElementById('tmDate');
+            if (dInp) dInp.value = dateStr;
+            const qInp = document.getElementById('tmQuery');
+            if (qInp) qInp.value = '';
+            loadTimemachine(1, false);
+        }
+
+        function clearTmDate() {
+            const dInp = document.getElementById('tmDate');
+            if (dInp) dInp.value = '';
+            loadTimemachine(1, false);
+        }
+
+        function searchTimemachine(e) {
+            if (e) e.preventDefault();
+            loadTimemachine(1, false);
+        }
+
+        async function loadTimemachine(page = 1, append = false) {
+            tmLoaded = true;
+            const listEl = document.getElementById('tmPostList');
+            const cntEl = document.getElementById('tmResultCount');
+            const moreWrap = document.getElementById('tmMoreWrap');
+            const badgeEl = document.getElementById('tmArchiveBadge');
+            const msEl = document.getElementById('tmMilestones');
+            if (!listEl) return;
+
+            if (!append) {
+                listEl.innerHTML = '<div class="text-center py-10 text-slate-400 text-xs sm:text-sm"><i class="fa-solid fa-spinner fa-spin mr-1.5 text-indigo-500"></i>타임머신 기록을 불러오는 중...</div>';
+            }
+
+            const q = (document.getElementById('tmQuery')?.value || '').trim();
+            const target = document.getElementById('tmTarget')?.value || 'all';
+            const date = document.getElementById('tmDate')?.value || '';
+            const sort = document.getElementById('tmSort')?.value || 'oldest';
+
+            try {
+                const params = new URLSearchParams({ q, target, date, sort, page });
+                const res = await fetch(`/api/timemachine/search?${params.toString()}`);
+                const data = await res.json();
+                if (!res.ok || !data.ok) {
+                    listEl.innerHTML = `<div class="text-center py-8 text-rose-500 text-xs sm:text-sm">${escTm(data.error || '불러오지 못했습니다.')}</div>`;
+                    return;
+                }
+                tmPage = data.page || page;
+
+                if (badgeEl) {
+                    badgeEl.innerText = data.has_full_archive
+                        ? `영구 보관 ${(data.total_archive || 0).toLocaleString()}건 · 본문/댓글 완비`
+                        : `영구 보관 ${(data.total_archive || 0).toLocaleString()}건 · 실시간 원문/댓글 연동`;
+                }
+                if (msEl && !msEl.dataset.rendered && Array.isArray(data.milestones)) {
+                    msEl.dataset.rendered = '1';
+                    msEl.innerHTML = data.milestones.map(m =>
+                        `<button type="button" onclick="jumpTmDate('${escTm(m.date)}')" class="text-[11px] bg-white/10 hover:bg-amber-400 hover:text-slate-950 text-indigo-100 px-2.5 py-1 rounded-lg border border-white/15 transition cursor-pointer font-semibold" title="${escTm(m.desc)}">${escTm(m.label)} <span class="font-mono opacity-80">${escTm(m.date.slice(2))}</span></button>`
+                    ).join('');
+                }
+                if (cntEl) {
+                    const labelParts = [];
+                    if (date) labelParts.push(`${date}`);
+                    if (q) labelParts.push(`"${q}"`);
+                    const prefix = labelParts.length ? labelParts.join(' · ') + ' 검색 결과 ' : '전체 ';
+                    cntEl.innerText = `${prefix}${(data.total_count || 0).toLocaleString()}건`;
+                }
+
+                const rows = data.posts || [];
+                if (!rows.length && !append) {
+                    listEl.innerHTML = '<div class="text-center py-10 text-slate-400 text-xs sm:text-sm bg-white rounded-2xl border border-slate-200">해당 조건의 타임머신 게시글이 없습니다.</div>';
+                    if (moreWrap) moreWrap.classList.add('hidden');
+                    return;
+                }
+
+                const html = rows.map(p => `
+                    <div onclick="openTmPostModal(${p.post_id})"
+                         class="bg-white hover:bg-indigo-50/40 rounded-xl border border-slate-200 px-3.5 py-2.5 transition cursor-pointer shadow-2xs">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="min-w-0 flex-1">
+                                <div class="text-xs sm:text-sm font-bold text-slate-800 break-words">
+                                    <span class="font-mono text-[11px] text-indigo-500 mr-1">#${p.post_id}</span>
+                                    ${escTm(p.title)}
+                                    ${p.reply_count > 0 ? `<span class="ml-1 text-[11px] font-mono text-rose-500 font-bold">[${p.reply_count}]</span>` : ''}
+                                </div>
+                                ${p.preview ? `<div class="text-[11px] text-slate-500 truncate mt-0.5">${escTm(p.preview)}</div>` : ''}
+                            </div>
+                            <div class="text-[11px] font-mono text-slate-400 shrink-0 text-right">
+                                <div>${escTm((p.created_at || '').slice(0, 16))}</div>
+                                <div class="text-[10px]">추천 ${p.recommend_count || 0} · 조회 ${p.view_count || 0}</div>
+                            </div>
+                        </div>
+                        <div class="mt-1 flex items-center gap-2 text-[11px] text-slate-500">
+                            <span class="font-semibold text-slate-700">${escTm(p.nickname)}</span>
+                            ${p.author_code ? `<span class="font-mono text-[10px] text-slate-400">(${escTm(p.author_code)})</span>` : ''}
+                        </div>
+                    </div>
+                `).join('');
+
+                if (append) {
+                    listEl.insertAdjacentHTML('beforeend', html);
+                } else {
+                    listEl.innerHTML = html;
+                }
+                if (moreWrap) moreWrap.classList.toggle('hidden', !data.has_next);
+            } catch (err) {
+                if (!append) listEl.innerHTML = '<div class="text-center py-8 text-rose-500 text-xs sm:text-sm">타임머신 조회 중 오류가 발생했습니다.</div>';
+            }
+        }
+
+        async function openTmPostModal(postId) {
+            const modal = document.getElementById('tmPostModal');
+            const titleEl = document.getElementById('tmModalTitle');
+            const metaEl = document.getElementById('tmModalMeta');
+            const bodyEl = document.getElementById('tmModalBody');
+            const dcLink = document.getElementById('tmModalDcLink');
+            if (!modal) return;
+            modal.classList.remove('hidden');
+            if (titleEl) titleEl.innerText = `#${postId} 불러오는 중...`;
+            if (metaEl) metaEl.innerText = '';
+            if (bodyEl) bodyEl.innerHTML = '<div class="text-center py-10 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-1.5 text-indigo-500"></i>본문과 댓글을 불러오는 중...</div>';
+            if (dcLink) dcLink.href = `https://gall.dcinside.com/mgallery/board/view/?id=rescene1&no=${postId}`;
+
+            try {
+                const res = await fetch(`/api/timemachine/post/${postId}`);
+                const d = await res.json();
+                if (!res.ok || !d.ok) {
+                    if (bodyEl) bodyEl.innerHTML = `<div class="text-center py-8 text-rose-500">${escTm(d.error || '글을 불러오지 못했습니다.')}</div>`;
+                    return;
+                }
+                if (titleEl) titleEl.innerText = `#${d.post_id} ${d.title}`;
+                if (metaEl) metaEl.innerText = `${d.nickname}${d.author_code ? ' (' + d.author_code + ')' : ''} · ${d.created_at} · 추천 ${d.recommend_count} · 조회 ${d.view_count}`;
+                const contentHtml = d.content
+                    ? `<div class="whitespace-pre-wrap break-words leading-relaxed bg-slate-50 rounded-xl border border-slate-200 p-3.5">${escTm(d.content)}</div>`
+                    : `<div class="text-slate-400 text-xs bg-slate-50 rounded-xl border border-slate-200 p-3.5">(본문 텍스트 없음 / 이미지 전용 글 — 우측 상단 '디시 원문 ↗'에서 확인 가능)</div>`;
+
+                const comms = d.comments || [];
+                const commsHtml = comms.length
+                    ? `<div class="space-y-1.5 pt-2 border-t border-slate-200">
+                           <div class="text-xs font-bold text-slate-700 mb-1.5">💬 당시 댓글 (${comms.length}개)</div>
+                           ${comms.map(c => `
+                               <div class="${c.is_reply ? 'ml-5 border-l-2 border-indigo-200 pl-2.5' : ''} bg-white rounded-lg border border-slate-100 p-2 text-xs">
+                                   <div class="flex items-center justify-between gap-2 text-[11px] text-slate-500 mb-0.5">
+                                       <span class="font-bold text-slate-700">${c.is_reply ? '↳ ' : ''}${escTm(c.nickname)} ${c.author_code ? `<span class="font-mono font-normal text-slate-400">(${escTm(c.author_code)})</span>` : ''}</span>
+                                       <span class="font-mono text-[10px]">${escTm(c.created_at)}</span>
+                                   </div>
+                                   <div class="text-slate-800 whitespace-pre-wrap break-words">${escTm(c.content)}</div>
+                               </div>
+                           `).join('')}
+                       </div>`
+                    : `<div class="text-xs text-slate-400 pt-2 border-t border-slate-100">등록된 댓글이 없습니다.</div>`;
+
+                if (bodyEl) bodyEl.innerHTML = contentHtml + commsHtml;
+            } catch (e) {
+                if (bodyEl) bodyEl.innerHTML = '<div class="text-center py-8 text-rose-500">불러오는 중 오류가 발생했습니다.</div>';
+            }
+        }
+
+        function closeTmPostModal() {
+            document.getElementById('tmPostModal')?.classList.add('hidden');
+        }
+
         let chatConfigLoaded = false;
         let chatServerHasFreeKey = false;
         let chatHistory = [];

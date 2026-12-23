@@ -592,12 +592,12 @@
                 <div class="flex flex-wrap items-center gap-2 text-xs">
                     <div class="flex items-center gap-1.5">
                         <span class="text-slate-500 font-semibold">날짜 점프:</span>
-                        <input type="date" id="tmDate" min="2024-03-05" max="2026-03-26" onchange="loadTimemachine(1, false)"
+                        <input type="date" id="tmDate" min="2024-03-05" max="2026-03-26" onchange="loadTimemachine(false)"
                                class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:border-indigo-500">
                         <button type="button" onclick="clearTmDate()" class="text-[11px] text-slate-500 hover:text-rose-600 px-1.5 py-1 cursor-pointer">초기화</button>
                     </div>
                     <div class="flex items-center gap-1.5 ml-auto">
-                        <select id="tmSort" onchange="loadTimemachine(1, false)"
+                        <select id="tmSort" onchange="loadTimemachine(false)"
                                 class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:border-indigo-500 cursor-pointer">
                             <option value="oldest">과거순 (#1부터)</option>
                             <option value="recent">최신순 (2주년부터)</option>
@@ -609,17 +609,12 @@
                 </div>
             </div>
 
-            <!-- 타임머신 결과 요약 & 리스트 -->
+            <!-- 타임머신 결과 요약 & 리스트 (커서 기반 무한 스크롤) -->
             <div class="flex items-center justify-between px-1 text-xs text-slate-500">
                 <span id="tmResultCount">타임머신을 준비하는 중...</span>
             </div>
             <div id="tmPostList" class="space-y-2"></div>
-            <div id="tmMoreWrap" class="hidden text-center pt-1 pb-4">
-                <button type="button" onclick="loadTimemachine(tmPage + 1, true)"
-                        class="bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-bold text-xs sm:text-sm px-5 py-2.5 rounded-xl shadow-2xs transition cursor-pointer">
-                    더 보기 ▼
-                </button>
-            </div>
+            <div id="tmScrollSentinel" class="py-4 text-center text-xs text-slate-400"></div>
         </div>
 
     </main>
@@ -714,7 +709,7 @@
                 if (viewTm) viewTm.classList.remove('hidden');
                 if (btnTm) btnTm.className = activeCls;
                 if (window.location.hash !== '#timemachine') history.replaceState(null, '', '#timemachine');
-                if (!tmLoaded) loadTimemachine(1, false);
+                if (!tmLoaded) loadTimemachine(false);
             } else {
                 if (viewSearch) viewSearch.classList.remove('hidden');
                 if (btnSearch) btnSearch.className = activeCls;
@@ -2123,9 +2118,12 @@
     </div>
 
     <script>
-        // ==================== 센갤 타임머신 JS ====================
+        // ==================== 센갤 타임머신 JS (커서 기반 무한 스크롤) ====================
         let tmLoaded = false;
-        let tmPage = 1;
+        let tmNextCursor = '';
+        let tmHasNext = false;
+        let tmLoading = false;
+        let tmObserver = null;
 
         function escTm(v) {
             return String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -2136,31 +2134,68 @@
             if (dInp) dInp.value = dateStr;
             const qInp = document.getElementById('tmQuery');
             if (qInp) qInp.value = '';
-            loadTimemachine(1, false);
+            loadTimemachine(false);
         }
 
         function clearTmDate() {
             const dInp = document.getElementById('tmDate');
             if (dInp) dInp.value = '';
-            loadTimemachine(1, false);
+            loadTimemachine(false);
         }
 
         function searchTimemachine(e) {
             if (e) e.preventDefault();
-            loadTimemachine(1, false);
+            loadTimemachine(false);
         }
 
-        async function loadTimemachine(page = 1, append = false) {
+        function ensureTmInfiniteScroll() {
+            const sentinel = document.getElementById('tmScrollSentinel');
+            if (!sentinel) return;
+            if (!tmObserver && 'IntersectionObserver' in window) {
+                tmObserver = new IntersectionObserver((entries) => {
+                    if (entries.some(en => en.isIntersecting)) {
+                        maybeLoadMoreTimemachine();
+                    }
+                }, { rootMargin: '350px 0px' });
+                tmObserver.observe(sentinel);
+            }
+        }
+
+        function maybeLoadMoreTimemachine() {
+            const viewTm = document.getElementById('viewTimemachine');
+            if (!viewTm || viewTm.classList.contains('hidden')) return;
+            if (tmLoading || !tmHasNext || !tmNextCursor) return;
+            loadTimemachine(true);
+        }
+
+        window.addEventListener('scroll', () => {
+            const viewTm = document.getElementById('viewTimemachine');
+            if (!viewTm || viewTm.classList.contains('hidden')) return;
+            if ((window.innerHeight + window.scrollY) >= (document.body.offsetHeight - 450)) {
+                maybeLoadMoreTimemachine();
+            }
+        }, { passive: true });
+
+        async function loadTimemachine(append = false) {
+            if (append && (tmLoading || !tmHasNext || !tmNextCursor)) return;
             tmLoaded = true;
+            tmLoading = true;
+            ensureTmInfiniteScroll();
+
             const listEl = document.getElementById('tmPostList');
             const cntEl = document.getElementById('tmResultCount');
-            const moreWrap = document.getElementById('tmMoreWrap');
+            const sentinel = document.getElementById('tmScrollSentinel');
             const badgeEl = document.getElementById('tmArchiveBadge');
             const msEl = document.getElementById('tmMilestones');
-            if (!listEl) return;
+            if (!listEl) { tmLoading = false; return; }
 
             if (!append) {
+                tmNextCursor = '';
+                tmHasNext = false;
                 listEl.innerHTML = '<div class="text-center py-10 text-slate-400 text-xs sm:text-sm"><i class="fa-solid fa-spinner fa-spin mr-1.5 text-indigo-500"></i>타임머신 기록을 불러오는 중...</div>';
+                if (sentinel) sentinel.innerHTML = '';
+            } else if (sentinel) {
+                sentinel.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5 text-indigo-500"></i>이전/다음 기록 불러오는 중...';
             }
 
             const q = (document.getElementById('tmQuery')?.value || '').trim();
@@ -2169,19 +2204,23 @@
             const sort = document.getElementById('tmSort')?.value || 'oldest';
 
             try {
-                const params = new URLSearchParams({ q, target, date, sort, page });
+                const params = new URLSearchParams({ q, target, date, sort });
+                if (append && tmNextCursor) params.set('cursor', tmNextCursor);
                 const res = await fetch(`/api/timemachine/search?${params.toString()}`);
                 const data = await res.json();
                 if (!res.ok || !data.ok) {
-                    listEl.innerHTML = `<div class="text-center py-8 text-rose-500 text-xs sm:text-sm">${escTm(data.error || '불러오지 못했습니다.')}</div>`;
+                    if (!append) listEl.innerHTML = `<div class="text-center py-8 text-rose-500 text-xs sm:text-sm">${escTm(data.error || '불러오지 못했습니다.')}</div>`;
+                    if (sentinel) sentinel.innerHTML = '';
                     return;
                 }
-                tmPage = data.page || page;
 
-                if (badgeEl) {
+                tmHasNext = Boolean(data.has_next);
+                tmNextCursor = data.next_cursor || '';
+
+                if (badgeEl && typeof data.total_archive === 'number') {
                     badgeEl.innerText = data.has_full_archive
-                        ? `영구 보관 ${(data.total_archive || 0).toLocaleString()}건 · 본문/댓글 완비`
-                        : `영구 보관 ${(data.total_archive || 0).toLocaleString()}건 · 실시간 원문/댓글 연동`;
+                        ? `영구 보관 ${data.total_archive.toLocaleString()}건 · 본문/댓글 완비`
+                        : `영구 보관 ${data.total_archive.toLocaleString()}건 · 실시간 원문/댓글 연동`;
                 }
                 if (msEl && !msEl.dataset.rendered && Array.isArray(data.milestones)) {
                     msEl.dataset.rendered = '1';
@@ -2189,18 +2228,18 @@
                         `<button type="button" onclick="jumpTmDate('${escTm(m.date)}')" class="text-[11px] bg-white/10 hover:bg-amber-400 hover:text-slate-950 text-indigo-100 px-2.5 py-1 rounded-lg border border-white/15 transition cursor-pointer font-semibold" title="${escTm(m.desc)}">${escTm(m.label)} <span class="font-mono opacity-80">${escTm(m.date.slice(2))}</span></button>`
                     ).join('');
                 }
-                if (cntEl) {
+                if (cntEl && typeof data.total_count === 'number') {
                     const labelParts = [];
                     if (date) labelParts.push(`${date}`);
                     if (q) labelParts.push(`"${q}"`);
                     const prefix = labelParts.length ? labelParts.join(' · ') + ' 검색 결과 ' : '전체 ';
-                    cntEl.innerText = `${prefix}${(data.total_count || 0).toLocaleString()}건`;
+                    cntEl.innerText = `${prefix}${data.total_count.toLocaleString()}건`;
                 }
 
                 const rows = data.posts || [];
                 if (!rows.length && !append) {
                     listEl.innerHTML = '<div class="text-center py-10 text-slate-400 text-xs sm:text-sm bg-white rounded-2xl border border-slate-200">해당 조건의 타임머신 게시글이 없습니다.</div>';
-                    if (moreWrap) moreWrap.classList.add('hidden');
+                    if (sentinel) sentinel.innerHTML = '';
                     return;
                 }
 
@@ -2233,9 +2272,24 @@
                 } else {
                     listEl.innerHTML = html;
                 }
-                if (moreWrap) moreWrap.classList.toggle('hidden', !data.has_next);
+
+                if (sentinel) {
+                    sentinel.innerHTML = tmHasNext
+                        ? '<span class="text-[11px] text-slate-400">스크롤하면 더 불러옵니다...</span>'
+                        : '<span class="text-[11px] text-slate-400">— 모든 타임머신 기록을 불러왔습니다 —</span>';
+                }
             } catch (err) {
                 if (!append) listEl.innerHTML = '<div class="text-center py-8 text-rose-500 text-xs sm:text-sm">타임머신 조회 중 오류가 발생했습니다.</div>';
+                if (sentinel) sentinel.innerHTML = '';
+            } finally {
+                tmLoading = false;
+                // 빠른 휠 스크롤로 이미 하단에 도달해 있으면 즉시 다음 커서 이어서 로드
+                if (tmHasNext && sentinel) {
+                    const rect = sentinel.getBoundingClientRect();
+                    if (rect.top <= window.innerHeight + 300) {
+                        setTimeout(maybeLoadMoreTimemachine, 60);
+                    }
+                }
             }
         }
 

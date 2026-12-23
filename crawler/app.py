@@ -3178,7 +3178,6 @@ TIMEMACHINE_MILESTONES = [
     {"label": "미니2집", "date": "2025-02-05", "desc": "Glow Up"},
     {"label": "데뷔 1주년", "date": "2025-03-26", "desc": "1주년 축하"},
     {"label": "미니3집", "date": "2025-11-25", "desc": "lip bomb"},
-    {"label": "피클볼 떡밥", "date": "2026-01-15", "desc": "피클볼 사건"},
     {"label": "데뷔 2주년", "date": "2026-03-26", "desc": "2주년 마감"},
 ]
 
@@ -3280,10 +3279,10 @@ def api_timemachine_search(
     start_date: str = Query(""),
     end_date: str = Query(""),
     sort: str = Query("oldest"),
-    page: int = Query(1, ge=1),
+    cursor: str = Query(""),
     page_size: int = Query(30, ge=1, le=50),
 ):
-    """센갤 타임머신(#1 ~ 2026-03-26 데뷔 2주년) 전용 독립 검색 및 날짜 점프 API"""
+    """센갤 타임머신(#1 ~ 2026-03-26 데뷔 2주년) 커서 기반 독립 검색 및 날짜 점프 API"""
     conn, has_full = _open_timemachine_db()
     if conn is None:
         return JSONResponse({"ok": False, "error": "타임머신 DB가 연결되어 있지 않습니다."}, status_code=503)
@@ -3292,50 +3291,50 @@ def api_timemachine_search(
     date_s = (date or "").strip()
     s_date = (start_date or "").strip()
     e_date = (end_date or "").strip()
-    offset = (page - 1) * page_size
+    cursor_s = (cursor or "").strip()
 
-    wheres = ["created_at <= ?"]
-    params: list = [TIMEMACHINE_CUTOFF]
+    base_wheres = ["created_at <= ?"]
+    base_params: list = [TIMEMACHINE_CUTOFF]
     if has_full:
-        wheres.append("is_deleted = 0")
+        base_wheres.append("is_deleted = 0")
 
     if date_s and re.match(r"^\d{4}-\d{2}-\d{2}$", date_s):
-        wheres.append("created_at >= ? AND created_at <= ?")
-        params.extend([f"{date_s} 00:00:00", f"{date_s} 23:59:59"])
+        base_wheres.append("created_at >= ? AND created_at <= ?")
+        base_params.extend([f"{date_s} 00:00:00", f"{date_s} 23:59:59"])
     else:
         if s_date and re.match(r"^\d{4}-\d{2}-\d{2}$", s_date):
-            wheres.append("created_at >= ?")
-            params.append(f"{s_date} 00:00:00")
+            base_wheres.append("created_at >= ?")
+            base_params.append(f"{s_date} 00:00:00")
         if e_date and re.match(r"^\d{4}-\d{2}-\d{2}$", e_date):
-            wheres.append("created_at <= ?")
-            params.append(f"{e_date} 23:59:59")
+            base_wheres.append("created_at <= ?")
+            base_params.append(f"{e_date} 23:59:59")
 
     if kw:
         terms = [t.strip() for t in re.split(r"\s+", kw) if t.strip()][:4]
         for t in terms:
             pat = f"%{t}%"
             if target == "title":
-                wheres.append("title LIKE ?")
-                params.append(pat)
+                base_wheres.append("title LIKE ?")
+                base_params.append(pat)
             elif target == "content" and has_full:
-                wheres.append("content LIKE ?")
-                params.append(pat)
+                base_wheres.append("content LIKE ?")
+                base_params.append(pat)
             elif target == "comment" and has_full:
-                wheres.append("post_id IN (SELECT post_id FROM comments WHERE content LIKE ? OR nickname LIKE ?)")
-                params.extend([pat, pat])
+                base_wheres.append("post_id IN (SELECT post_id FROM comments WHERE content LIKE ? OR nickname LIKE ?)")
+                base_params.extend([pat, pat])
             elif target == "nick":
-                wheres.append("nickname LIKE ?")
-                params.append(pat)
+                base_wheres.append("nickname LIKE ?")
+                base_params.append(pat)
             elif target == "code":
-                wheres.append("author_code LIKE ?")
-                params.append(pat)
+                base_wheres.append("author_code LIKE ?")
+                base_params.append(pat)
             else:
                 if has_full:
-                    wheres.append("(title LIKE ? OR content LIKE ? OR nickname LIKE ?)")
-                    params.extend([pat, pat, pat])
+                    base_wheres.append("(title LIKE ? OR content LIKE ? OR nickname LIKE ?)")
+                    base_params.extend([pat, pat, pat])
                 else:
-                    wheres.append("(title LIKE ? OR nickname LIKE ?)")
-                    params.extend([pat, pat])
+                    base_wheres.append("(title LIKE ? OR nickname LIKE ?)")
+                    base_params.extend([pat, pat])
 
     order_map = {
         "oldest": "post_id ASC",
@@ -3344,39 +3343,93 @@ def api_timemachine_search(
         "replies": "reply_count DESC, recommend_count DESC, post_id ASC",
         "views": "view_count DESC, post_id ASC",
     }
-    order_sql = order_map.get(sort, "post_id ASC")
-    where_sql = " AND ".join(wheres)
+    sort_key = sort if sort in order_map else "oldest"
+    order_sql = order_map[sort_key]
+
+    query_wheres = list(base_wheres)
+    query_params = list(base_params)
+
+    # 커서(Keyset) 조건 적용 — OFFSET 없이 O(log N) 페이징
+    if cursor_s:
+        parts = cursor_s.split(":")
+        try:
+            if sort_key == "oldest" and len(parts) == 1:
+                query_wheres.append("post_id > ?")
+                query_params.append(int(parts[0]))
+            elif sort_key == "recent" and len(parts) == 1:
+                query_wheres.append("post_id < ?")
+                query_params.append(int(parts[0]))
+            elif sort_key == "recommends" and len(parts) == 3:
+                c_rec, c_rep, c_pid = int(parts[0]), int(parts[1]), int(parts[2])
+                query_wheres.append(
+                    "(recommend_count < ? OR (recommend_count = ? AND reply_count < ?) OR (recommend_count = ? AND reply_count = ? AND post_id > ?))"
+                )
+                query_params.extend([c_rec, c_rec, c_rep, c_rec, c_rep, c_pid])
+            elif sort_key == "replies" and len(parts) == 3:
+                c_rep, c_rec, c_pid = int(parts[0]), int(parts[1]), int(parts[2])
+                query_wheres.append(
+                    "(reply_count < ? OR (reply_count = ? AND recommend_count < ?) OR (reply_count = ? AND recommend_count = ? AND post_id > ?))"
+                )
+                query_params.extend([c_rep, c_rep, c_rec, c_rep, c_rec, c_pid])
+            elif sort_key == "views" and len(parts) == 2:
+                c_vw, c_pid = int(parts[0]), int(parts[1])
+                query_wheres.append("(view_count < ? OR (view_count = ? AND post_id > ?))")
+                query_params.extend([c_vw, c_vw, c_pid])
+        except ValueError:
+            pass
+
+    base_where_sql = " AND ".join(base_wheres)
+    query_where_sql = " AND ".join(query_wheres)
 
     try:
-        total_archive = conn.execute(
-            "SELECT COUNT(*) FROM posts WHERE created_at <= ?" + (" AND is_deleted = 0" if has_full else ""),
-            (TIMEMACHINE_CUTOFF,),
-        ).fetchone()[0]
-        total_count = conn.execute(f"SELECT COUNT(*) FROM posts WHERE {where_sql}", tuple(params)).fetchone()[0]
+        total_archive = None
+        total_count = None
+        if not cursor_s:
+            total_archive = conn.execute(
+                "SELECT COUNT(*) FROM posts WHERE created_at <= ?" + (" AND is_deleted = 0" if has_full else ""),
+                (TIMEMACHINE_CUTOFF,),
+            ).fetchone()[0]
+            total_count = conn.execute(f"SELECT COUNT(*) FROM posts WHERE {base_where_sql}", tuple(base_params)).fetchone()[0]
+
         if has_full:
             rows = conn.execute(
                 f"""
                 SELECT post_id, title, content, nickname, author_code, created_at, reply_count, view_count, recommend_count, fetched
                 FROM posts
-                WHERE {where_sql}
+                WHERE {query_where_sql}
                 ORDER BY {order_sql}
-                LIMIT ? OFFSET ?
+                LIMIT ?
                 """,
-                tuple(params + [page_size, offset]),
+                tuple(query_params + [page_size + 1]),
             ).fetchall()
         else:
             rows = conn.execute(
                 f"""
                 SELECT post_id, title, '' AS content, nickname, author_code, created_at, reply_count, view_count, recommend_count, 0 AS fetched
                 FROM posts
-                WHERE {where_sql}
+                WHERE {query_where_sql}
                 ORDER BY {order_sql}
-                LIMIT ? OFFSET ?
+                LIMIT ?
                 """,
-                tuple(params + [page_size, offset]),
+                tuple(query_params + [page_size + 1]),
             ).fetchall()
     finally:
         conn.close()
+
+    has_next = len(rows) > page_size
+    rows = rows[:page_size]
+
+    next_cursor = ""
+    if has_next and rows:
+        last = rows[-1]
+        if sort_key in ("oldest", "recent"):
+            next_cursor = str(last[0])
+        elif sort_key == "recommends":
+            next_cursor = f"{last[8]}:{last[6]}:{last[0]}"
+        elif sort_key == "replies":
+            next_cursor = f"{last[6]}:{last[8]}:{last[0]}"
+        elif sort_key == "views":
+            next_cursor = f"{last[7]}:{last[0]}"
 
     posts = []
     for r in rows:
@@ -3401,9 +3454,9 @@ def api_timemachine_search(
         "cutoff_date": "2026-03-26",
         "total_archive": total_archive,
         "total_count": total_count,
-        "page": page,
-        "has_next": (offset + page_size) < total_count,
-        "milestones": TIMEMACHINE_MILESTONES,
+        "has_next": has_next,
+        "next_cursor": next_cursor,
+        "milestones": TIMEMACHINE_MILESTONES if not cursor_s else None,
         "posts": posts,
     }
 

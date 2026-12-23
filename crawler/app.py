@@ -3320,7 +3320,14 @@ def api_timemachine_search(
                 base_wheres.append("content LIKE ?")
                 base_params.append(pat)
             elif target == "comment" and has_full:
-                base_wheres.append("post_id IN (SELECT post_id FROM comments WHERE content LIKE ? OR nickname LIKE ?)")
+                base_wheres.append(
+                    "post_id IN (SELECT post_id FROM comments WHERE content LIKE ? OR nickname LIKE ? OR author_code LIKE ?)"
+                )
+                base_params.extend([pat, pat, pat])
+            elif target == "comment_author" and has_full:
+                base_wheres.append(
+                    "post_id IN (SELECT post_id FROM comments WHERE nickname LIKE ? OR author_code LIKE ?)"
+                )
                 base_params.extend([pat, pat])
             elif target == "nick":
                 base_wheres.append("nickname LIKE ?")

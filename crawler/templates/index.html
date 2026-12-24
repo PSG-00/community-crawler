@@ -574,11 +574,11 @@
             <!-- 타임머신 전용 독립 검색바 -->
             <div class="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-2xs space-y-2.5">
                 <form onsubmit="searchTimemachine(event)" class="flex rounded-xl bg-slate-100 border border-slate-300 focus-within:ring-2 focus-within:ring-indigo-500 overflow-hidden">
-                    <select id="tmTarget" class="bg-slate-200/70 border-r border-slate-300 text-slate-700 text-xs sm:text-sm font-semibold px-2 sm:px-3 py-2.5 focus:outline-none shrink-0 cursor-pointer">
+                    <select id="tmTarget" onchange="if(document.getElementById('tmQuery')?.value.trim()) loadTimemachine(false)" class="bg-slate-200/70 border-r border-slate-300 text-slate-700 text-xs sm:text-sm font-semibold px-2 sm:px-3 py-2.5 focus:outline-none shrink-0 cursor-pointer">
                         <option value="all">제목+본문</option>
                         <option value="title">제목</option>
                         <option value="content">본문</option>
-                        <option value="comment">댓글(내용+작성자)</option>
+                        <option value="comment">댓글 내용</option>
                         <option value="comment_author">댓글 작성자(닉/코드)</option>
                         <option value="nick">글 닉네임</option>
                         <option value="code">글 식별코드</option>
@@ -2255,6 +2255,7 @@
                                     ${p.reply_count > 0 ? `<span class="ml-1 text-[11px] font-mono text-rose-500 font-bold">[${p.reply_count}]</span>` : ''}
                                 </div>
                                 ${p.preview ? `<div class="text-[11px] text-slate-500 truncate mt-0.5">${escTm(p.preview)}</div>` : ''}
+                                ${p.matched_comment ? `<div class="mt-1 text-[11px] bg-indigo-50/80 border border-indigo-100 rounded-lg px-2 py-1 text-indigo-900 truncate">💬 <span class="font-bold">${escTm(p.matched_comment.nickname)}</span>${p.matched_comment.author_code ? `<span class="font-mono text-[10px] text-indigo-500 ml-0.5">(${escTm(p.matched_comment.author_code)})</span>` : ''}: ${escTm(p.matched_comment.content)}</div>` : ''}
                             </div>
                             <div class="text-[11px] font-mono text-slate-400 shrink-0 text-right">
                                 <div>${escTm((p.created_at || '').slice(0, 16))}</div>

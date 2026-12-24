@@ -3376,38 +3376,47 @@ def api_timemachine_search(
             base_params.append(f"{e_date} 23:59:59")
 
     if kw:
+        if target in ("content", "comment", "comment_author") and not has_full:
+            conn.close()
+            return JSONResponse({"ok": False, "error": "본문·댓글 검색은 전용 타임머신 DB 연결 시 지원됩니다."}, status_code=400)
         terms = [t.strip() for t in re.split(r"\s+", kw) if t.strip()][:4]
-        for t in terms:
-            pat = f"%{t}%"
-            if target == "title":
-                base_wheres.append("title LIKE ?")
-                base_params.append(pat)
-            elif target == "content" and has_full:
-                base_wheres.append("content LIKE ?")
-                base_params.append(pat)
-            elif target == "comment" and has_full:
-                base_wheres.append(
-                    "post_id IN (SELECT post_id FROM comments WHERE content LIKE ? OR nickname LIKE ? OR author_code LIKE ?)"
-                )
-                base_params.extend([pat, pat, pat])
-            elif target == "comment_author" and has_full:
-                base_wheres.append(
-                    "post_id IN (SELECT post_id FROM comments WHERE nickname LIKE ? OR author_code LIKE ?)"
-                )
-                base_params.extend([pat, pat])
-            elif target == "nick":
-                base_wheres.append("nickname LIKE ?")
-                base_params.append(pat)
-            elif target == "code":
-                base_wheres.append("author_code LIKE ?")
-                base_params.append(pat)
-            else:
-                if has_full:
-                    base_wheres.append("(title LIKE ? OR content LIKE ? OR nickname LIKE ?)")
-                    base_params.extend([pat, pat, pat])
+        if target == "comment":
+            # 댓글 내용만 정밀 검색 (다중 단어는 같은 댓글 내 AND)
+            c_wheres = ["content LIKE ?" for _ in terms]
+            c_params = [f"%{t}%" for t in terms]
+            base_wheres.append(f"post_id IN (SELECT post_id FROM comments WHERE {' AND '.join(c_wheres)})")
+            base_params.extend(c_params)
+        elif target == "comment_author":
+            # 댓글 작성자(닉네임 또는 식별코드)만 정밀 검색
+            c_wheres = ["(nickname LIKE ? OR author_code LIKE ?)" for _ in terms]
+            c_params = []
+            for t in terms:
+                c_params.extend([f"%{t}%", f"%{t}%"])
+            base_wheres.append(f"post_id IN (SELECT post_id FROM comments WHERE {' AND '.join(c_wheres)})")
+            base_params.extend(c_params)
+        else:
+            for t in terms:
+                pat = f"%{t}%"
+                if target == "title":
+                    base_wheres.append("title LIKE ?")
+                    base_params.append(pat)
+                elif target == "content":
+                    base_wheres.append("content LIKE ?")
+                    base_params.append(pat)
+                elif target == "nick":
+                    base_wheres.append("nickname LIKE ?")
+                    base_params.append(pat)
+                elif target == "code":
+                    base_wheres.append("author_code LIKE ?")
+                    base_params.append(pat)
                 else:
-                    base_wheres.append("(title LIKE ? OR nickname LIKE ?)")
-                    base_params.extend([pat, pat])
+                    # 제목+본문 (닉네임 혼입 제거)
+                    if has_full:
+                        base_wheres.append("(title LIKE ? OR content LIKE ?)")
+                        base_params.extend([pat, pat])
+                    else:
+                        base_wheres.append("title LIKE ?")
+                        base_params.append(pat)
 
     order_map = {
         "oldest": "post_id ASC",
@@ -3492,6 +3501,37 @@ def api_timemachine_search(
     has_next = len(rows) > page_size
     rows = rows[:page_size]
 
+    # 댓글/댓글 작성자 검색 시 해당 글에서 매칭된 댓글 1건 미리보기 첨부
+    matched_comments = {}
+    if kw and has_full and target in ("comment", "comment_author") and rows:
+        pids = [r[0] for r in rows]
+        terms = [t.strip() for t in re.split(r"\s+", kw) if t.strip()][:4]
+        ph = ",".join(["?"] * len(pids))
+        if target == "comment":
+            mc_wheres = [f"post_id IN ({ph})"] + ["content LIKE ?" for _ in terms]
+            mc_params = pids + [f"%{t}%" for t in terms]
+        else:
+            mc_wheres = [f"post_id IN ({ph})"] + ["(nickname LIKE ? OR author_code LIKE ?)" for _ in terms]
+            mc_params = list(pids)
+            for t in terms:
+                mc_params.extend([f"%{t}%", f"%{t}%"])
+        c2, _ = _open_timemachine_db()
+        if c2 is not None:
+            try:
+                for mr in c2.execute(
+                    f"SELECT post_id, nickname, author_code, content, created_at FROM comments WHERE {' AND '.join(mc_wheres)} ORDER BY comment_id ASC",
+                    tuple(mc_params),
+                ).fetchall():
+                    if mr[0] not in matched_comments:
+                        matched_comments[mr[0]] = {
+                            "nickname": mr[1] or "ㅇㅇ",
+                            "author_code": mr[2] or "",
+                            "content": (mr[3] or "").replace("\n", " ").strip()[:100],
+                            "created_at": mr[4] or "",
+                        }
+            finally:
+                c2.close()
+
     next_cursor = ""
     if has_next and rows:
         last = rows[-1]
@@ -3511,6 +3551,7 @@ def api_timemachine_search(
             "post_id": r[0],
             "title": r[1],
             "preview": preview,
+            "matched_comment": matched_comments.get(r[0]),
             "nickname": r[3] or "ㅇㅇ",
             "author_code": r[4] or "",
             "created_at": r[5],

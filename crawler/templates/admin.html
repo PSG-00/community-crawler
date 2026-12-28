@@ -590,6 +590,8 @@
                     <div class="col-span-2 sm:col-span-2">
                         <select id="actSortSelect" onchange="loadActivityMap(1, false)" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs bg-slate-50 font-semibold text-slate-700">
                             <option value="posts_desc">작성글 많은순</option>
+                            <option value="per_day_desc">일 평균 많은순</option>
+                            <option value="per_day_asc">일 평균 적은순</option>
                             <option value="recent_desc">최근 활동순</option>
                             <option value="inactive_desc">미작성 오래된순</option>
                             <option value="first_asc">최초 작성 오래된순</option>
@@ -1722,8 +1724,15 @@
                                 ${escapeHtml(it.inactive_label)}
                             </span>
                         </div>
-                        <div class="flex items-center justify-between pt-2 border-t border-slate-200/60 text-[11px] text-slate-500">
-                            <span>누적 <b class="text-indigo-700 font-mono">${it.post_count.toLocaleString()}</b>건 · 최초 ${escapeHtml(it.first_active.slice(2))} · 최근 ${escapeHtml(it.last_active.slice(2, 10))}</span>
+                        <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/60 text-[11px] text-slate-500">
+                            <div class="min-w-0">
+                                <div>
+                                    누적 <b class="text-indigo-700 font-mono">${it.post_count.toLocaleString()}</b>건
+                                    · <span class="inline-flex items-center px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 font-mono font-bold">일 ${Number(it.posts_per_day || 0).toFixed(1)}건</span>
+                                    <span class="text-[10px] text-slate-400">(${(it.active_days || 1).toLocaleString()}일)</span>
+                                </div>
+                                <div class="text-[10px] text-slate-400 mt-0.5">최초 ${escapeHtml(it.first_active.slice(2))} · 최근 ${escapeHtml(it.last_active.slice(2, 10))}</div>
+                            </div>
                             <a href="/?q=${encodeURIComponent(it.author_code)}&target=code" target="_blank"
                                class="text-indigo-600 hover:underline font-bold shrink-0">글 보기 ↗</a>
                         </div>
@@ -1841,6 +1850,10 @@
                             <div class="text-[11px] text-slate-500 font-semibold">어제 작성 글</div>
                             <div class="text-sm sm:text-base font-extrabold text-slate-900 font-mono mt-0.5">${(p.yesterday_posts || 0).toLocaleString()}건</div>
                         </div>
+                        <div class="col-span-2 sm:col-span-1 bg-amber-50/70 border border-amber-200 rounded-xl p-2.5">
+                            <div class="text-[11px] text-amber-800 font-semibold">일 평균 작성 (${(p.active_days || 1).toLocaleString()}일 기준)</div>
+                            <div class="text-sm sm:text-base font-extrabold text-amber-900 font-mono mt-0.5">${Number(p.posts_per_day || 0).toFixed(2)}건/일</div>
+                        </div>
                         <div class="col-span-2 sm:col-span-1 bg-slate-50 border border-slate-200 rounded-xl p-2.5">
                             <div class="text-[11px] text-slate-500">누적 글 (90일 / 전체)</div>
                             <div class="text-xs sm:text-sm font-bold text-slate-900 font-mono mt-0.5">${p.total_posts_90d.toLocaleString()} / ${p.total_posts_seen.toLocaleString()}</div>
@@ -1850,12 +1863,8 @@
                             <div class="text-xs font-bold text-slate-900 font-mono mt-0.5">${escapeHtml(p.first_post_at)}</div>
                         </div>
                         <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
-                            <div class="text-[11px] text-slate-500">최근 글 작성일</div>
-                            <div class="text-xs font-bold text-indigo-700 font-mono mt-0.5">${escapeHtml(p.last_post_at)}</div>
-                        </div>
-                        <div class="col-span-2 sm:col-span-1 bg-slate-50 border border-slate-200 rounded-xl p-2.5">
-                            <div class="text-[11px] text-slate-500">사용한 닉네임 수</div>
-                            <div class="text-xs sm:text-sm font-bold text-slate-900 font-mono mt-0.5">${(p.nicknames || []).length}개</div>
+                            <div class="text-[11px] text-slate-500">최근 글 작성일 · 닉네임</div>
+                            <div class="text-xs font-bold text-indigo-700 font-mono mt-0.5">${escapeHtml(p.last_post_at)} <span class="text-slate-500">(${(p.nicknames || []).length}개)</span></div>
                         </div>
                     </div>
 

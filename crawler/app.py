@@ -1716,9 +1716,18 @@ def admin_author_activity(
         if filter_by_status and st not in allowed_statuses:
             continue
 
-        filtered_base.append((r, d_val, st))
+        raw_span = max(1.0, (now_naive - r["first_dt"]).total_seconds() / 86400.0) if r["first_dt"] else 1.0
+        span_days = min(raw_span, float(days)) if days > 0 else raw_span
+        posts_per_day = round(r["post_count"] / max(1.0, span_days), 2)
+        active_days = max(1, int(span_days))
 
-    if sort == "recent_desc":
+        filtered_base.append((r, d_val, st, posts_per_day, active_days))
+
+    if sort == "per_day_desc":
+        filtered_base.sort(key=lambda x: (x[3], x[0]["post_count"]), reverse=True)
+    elif sort == "per_day_asc":
+        filtered_base.sort(key=lambda x: (x[3], x[0]["post_count"]))
+    elif sort == "recent_desc":
         filtered_base.sort(key=lambda x: (x[0]["last_dt"] or datetime.min, x[0]["post_count"]), reverse=True)
     elif sort == "inactive_desc":
         filtered_base.sort(key=lambda x: (x[0]["last_dt"] or datetime.max, -x[0]["post_count"]))
@@ -1734,7 +1743,7 @@ def admin_author_activity(
     page_slice = filtered_base[offset:offset + page_size]
 
     items = []
-    for r, d_val, st in page_slice:
+    for r, d_val, st, posts_per_day, active_days in page_slice:
         d_int = int(d_val)
         if d_int == 0:
             hrs = int(d_val * 24)
@@ -1756,6 +1765,8 @@ def admin_author_activity(
             "matched_prev_nick": matched_prev,
             "is_ip": r["is_ip"],
             "post_count": r["post_count"],
+            "posts_per_day": posts_per_day,
+            "active_days": active_days,
             "last_active": last_dt.strftime("%Y-%m-%d %H:%M") if (last_dt := r["last_dt"]) else "",
             "first_active": r["first_dt"].strftime("%Y-%m-%d") if r["first_dt"] else "",
             "inactive_days": round(d_val, 1),
@@ -1981,6 +1992,10 @@ def admin_author_profile(request: Request, author_code: str):
     first_post_id = prof[4] if (prof and len(prof) > 4) else None
     first_post_title = (prof[5] if (prof and len(prof) > 5) else "") or ""
 
+    prof_span_days = max(1.0, (now_naive - first_at).total_seconds() / 86400.0) if first_at else 1.0
+    prof_posts_per_day = round(total_seen / prof_span_days, 2)
+    prof_active_days = max(1, int(prof_span_days))
+
     return {
         "author_code": acode,
         "latest_nickname": latest_nick,
@@ -1994,6 +2009,8 @@ def admin_author_profile(request: Request, author_code: str):
         "status": st,
         "total_posts_90d": cnt_90d or 0,
         "total_posts_seen": total_seen,
+        "posts_per_day": prof_posts_per_day,
+        "active_days": prof_active_days,
         "today_posts": today_posts or 0,
         "yesterday_posts": yesterday_posts or 0,
         "daily_counts": daily_counts,

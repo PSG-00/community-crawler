@@ -3143,7 +3143,7 @@ def _fetch_gallog_rescene_ids(author_code: str, page: int) -> tuple[str, list[in
                     time.sleep(1.5)
                     continue
                 return ("error", [])
-            all_links = re.findall(r'board/view/\?id=([^&"\']+)(?:&amp;|&)no=(\d+)', h)
+            all_links = re.findall(r'board/view/?\?id=([^&"\']+)(?:&amp;|&)no=(\d+)', h)
             if not all_links:
                 return ("empty", [])
             rescene_ids = [int(no) for gid, no in all_links if gid == "rescene1"]

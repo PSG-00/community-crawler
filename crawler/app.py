@@ -3230,7 +3230,7 @@ def _run_author_deleted_scan_worker(author_code: str):
                     f"[{acode}] 1단계: 갤로그 스캔 중 ({page:,}p · 생존 확인 {len(live_ids):,}건 / 대상 {len(db_ids):,}건)"
                 )
                 page += 1
-                time.sleep(0.18)
+                time.sleep(1.1)
 
         if DELETED_SCAN_STATE["stop_requested"]:
             DELETED_SCAN_STATE["phase"] = "done"

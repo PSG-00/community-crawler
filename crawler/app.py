@@ -3154,8 +3154,8 @@ def _fetch_gallog_rescene_ids(author_code: str, page: int) -> tuple[str, list[in
     return ("error", [])
 
 
-def _run_author_deleted_scan_worker(author_code: str):
-    """특정 식별코드(author_code)의 90일 미삭제 글 전체를 갤로그 대조 + 원문 검증으로 전수조사"""
+def _run_author_deleted_scan_worker(author_code: str, direct: bool = False):
+    """특정 식별코드(author_code)의 90일 미삭제 글 전체를 전수조사 (direct=True면 갤로그 생략·완장삭제 포함 100% 직접 검증)"""
     global DELETED_SCAN_STATE
     gallery_id = "rescene1"
     acode = author_code.strip()
@@ -3190,7 +3190,7 @@ def _run_author_deleted_scan_worker(author_code: str):
 
         is_ip = bool(re.match(r"^\d+\.\d+", acode))
         live_ids = set()
-        use_gallog = not is_ip
+        use_gallog = (not is_ip) and (not direct)
 
         if use_gallog:
             DELETED_SCAN_STATE["phase"] = "scanning_list"
@@ -3323,6 +3323,7 @@ async def admin_start_deleted_scan(request: Request):
     except Exception:
         pass
     author_code = (body.get("author_code") or "").strip()
+    direct = bool(body.get("direct", False))
     limit = max(1000, min(int(body.get("limit") or 100000), 200000))
 
     with _DELETED_SCAN_LOCK:
@@ -3347,7 +3348,7 @@ async def admin_start_deleted_scan(request: Request):
             "message": f"[{author_code}] 삭제글 전수조사를 시작합니다..." if author_code else f"최근 {limit:,}건 삭제글 스캔을 시작합니다...",
         })
         if author_code:
-            t = threading.Thread(target=_run_author_deleted_scan_worker, args=(author_code,), daemon=True)
+            t = threading.Thread(target=_run_author_deleted_scan_worker, args=(author_code, direct), daemon=True)
         else:
             t = threading.Thread(target=_run_deleted_scan_worker, args=(limit,), daemon=True)
         t.start()

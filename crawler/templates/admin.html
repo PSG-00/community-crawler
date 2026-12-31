@@ -336,7 +336,11 @@
                     <div class="self-end sm:self-auto flex flex-wrap items-center gap-1.5">
                         <div class="flex items-center gap-1">
                             <input type="text" id="deletedScanAuthorInput" placeholder="식별코드 (예: status7447)"
-                                   class="w-36 sm:w-40 px-2 py-1.5 rounded-lg border border-slate-300 text-xs font-mono focus:outline-none focus:border-rose-500">
+                                   class="w-32 sm:w-36 px-2 py-1.5 rounded-lg border border-slate-300 text-xs font-mono focus:outline-none focus:border-rose-500">
+                            <label class="flex items-center gap-1 text-[11px] text-slate-600 cursor-pointer whitespace-nowrap px-1" title="갤로그를 거치지 않고 모든 글을 직접 원문 확인 (완장 삭제글까지 100% 탐지)">
+                                <input type="checkbox" id="deletedScanDirectChk" checked class="accent-rose-600">
+                                <span>완장삭 포함</span>
+                            </label>
                             <button type="button" onclick="startAuthorDeletedScan()"
                                     class="p-1.5 px-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap">
                                 코드 전수조사
@@ -1331,17 +1335,20 @@
 
         async function startAuthorDeletedScan(codeOverride = '') {
             const inp = document.getElementById('deletedScanAuthorInput');
+            const directChk = document.getElementById('deletedScanDirectChk');
             const acode = (codeOverride || inp?.value || '').trim();
+            const direct = codeOverride ? true : Boolean(directChk ? directChk.checked : true);
             if (!acode) {
                 alert('전수조사할 식별코드(예: status7447)를 입력해 주세요.');
                 return;
             }
-            if (!confirm(`[${acode}] 작성자의 90일 미삭제 게시글 전체를 갤로그 대조 + 원문 검증으로 전수조사할까요?`)) return;
+            const modeLabel = direct ? '완장 삭제글 포함 100% 직접 원문 검증' : '갤로그 대조 + 원문 검증';
+            if (!confirm(`[${acode}] 작성자의 90일 미삭제 게시글 전체를 [${modeLabel}] 방식으로 전수조사할까요?`)) return;
             try {
                 const res = await fetch('/api/admin/deleted-scan/start', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ author_code: acode })
+                    body: JSON.stringify({ author_code: acode, direct: direct })
                 });
                 const data = await res.json();
                 if (!res.ok || !data.success) {

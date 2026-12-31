@@ -55,8 +55,8 @@
                 </a>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
-                <div class="text-[11px] text-indigo-100 flex items-center gap-1.5 bg-indigo-800/90 px-2 py-1 rounded-lg border border-indigo-500/40 font-medium">
-                    <span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                <div class="text-[11px] text-indigo-100 flex items-center gap-1.5 bg-indigo-800/90 px-2 py-1 rounded-lg border border-indigo-500/40 font-medium" title="실시간 수집 임시 중단 중 (2026-12-30 08:57 기준)">
+                    <span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400"></span>
                     <span>보관 <strong class="text-white font-mono">{{ "{:,}".format(db_total_posts) }}</strong>건</span>
                 </div>
                 <a href="/admin" title="관리자 패턴 학습 노트" class="text-[11px] text-indigo-100 hover:text-white bg-indigo-900/80 hover:bg-indigo-800 px-2 py-1 rounded-lg border border-indigo-500/40 transition flex items-center gap-1">
@@ -108,6 +108,26 @@
 
     <!-- Main Container -->
     <main class="max-w-4xl mx-auto px-3.5 py-3.5 sm:py-5 flex-1 w-full">
+
+        <!-- 실시간 수집 임시 중단 공지 배너 -->
+        <div class="mb-3 sm:mb-4 bg-amber-50 border border-amber-200/90 rounded-2xl p-3 sm:p-3.5 shadow-2xs flex items-start gap-2.5 sm:gap-3">
+            <div class="shrink-0 w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center mt-0.5">
+                <i class="fa-solid fa-bullhorn text-xs sm:text-sm"></i>
+            </div>
+            <div class="min-w-0 flex-1 text-xs sm:text-[13px] leading-relaxed text-amber-950">
+                <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                    <span class="font-bold text-amber-900">실시간 게시글 수집 임시 중단 안내</span>
+                    <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-200/80 text-amber-900 font-mono">~ 2026.12.30 08:57</span>
+                </div>
+                <p class="text-amber-900/90">
+                    디시인사이드 측의 접근 차단(보안 정책 강화)으로 인해 신규 게시글 크롤링이 임시 중단되었습니다.
+                    현재 아카이브에는 <strong class="font-bold text-amber-950 underline decoration-amber-400/80 underline-offset-2">2026년 12월 30일 08시 57분</strong>까지의 게시글만 보관되어 있습니다.
+                </p>
+                <p class="text-[11px] sm:text-xs text-amber-800/80 mt-1">
+                    기존 보관 게시글 검색, 통계, 타임머신(데뷔~2026.03.26) 기능은 정상 이용 가능하며, 정상화되는 대로 재개될 예정입니다.
+                </p>
+            </div>
+        </div>
 
         <!-- ======================= 1. 게시글 검색 화면 (TAB 1) ======================= -->
         <div id="viewSearch" class="{% if active_tab == 'topics' %}hidden{% endif %}">

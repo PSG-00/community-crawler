@@ -3243,7 +3243,8 @@ def _run_author_deleted_scan_worker(author_code: str, direct: bool = False):
         DELETED_SCAN_STATE["message"] = f"[{acode}] 2단계: 삭제 후보 {len(candidates):,}건 원문 정밀 검증 중..."
 
         if candidates:
-            chunk_size = 20
+            chunk_size = 10
+            consec_unk_chunks = 0
             for i in range(0, len(candidates), chunk_size):
                 if DELETED_SCAN_STATE["stop_requested"]:
                     break
@@ -3252,12 +3253,12 @@ def _run_author_deleted_scan_worker(author_code: str, direct: bool = False):
                 for pid in chunk:
                     if DELETED_SCAN_STATE["stop_requested"]:
                         break
-                    res = check_dc_post_deleted(gallery_id, pid, timeout=5)
+                    res = check_dc_post_deleted(gallery_id, pid, timeout=4)
                     if res is None:
-                        time.sleep(2.0)
-                        res = check_dc_post_deleted(gallery_id, pid, timeout=6)
+                        time.sleep(1.0)
+                        res = check_dc_post_deleted(gallery_id, pid, timeout=5)
                     checks.append((pid, res))
-                    time.sleep(0.22)
+                    time.sleep(0.35)
 
                 confirmed_deleted = [pid for pid, res in checks if res is True]
                 confirmed_alive = [pid for pid, res in checks if res is False]
@@ -3298,6 +3299,18 @@ def _run_author_deleted_scan_worker(author_code: str, direct: bool = False):
                     f"삭제 확정 {DELETED_SCAN_STATE['verified_deleted']:,}건 "
                     f"(생존 {DELETED_SCAN_STATE['verified_alive']:,} / 보류 {DELETED_SCAN_STATE['verified_unknown']:,})"
                 )
+
+                if still_unknown >= len(chunk) * 0.8:
+                    consec_unk_chunks += 1
+                    if consec_unk_chunks >= 2:
+                        DELETED_SCAN_STATE["phase"] = "error"
+                        DELETED_SCAN_STATE["message"] = (
+                            f"[{acode}] 디시 일시 차단(403/429)으로 보류가 연속 발생해 안전 중단했습니다. "
+                            f"(지금까지 삭제 확정 {DELETED_SCAN_STATE['verified_deleted']:,}건 보관함 이동 완료 · 잠시 후 다시 시도해 주세요)"
+                        )
+                        return
+                else:
+                    consec_unk_chunks = 0
 
         DELETED_SCAN_STATE["phase"] = "done"
         DELETED_SCAN_STATE["message"] = (

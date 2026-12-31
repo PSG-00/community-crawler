@@ -333,7 +333,15 @@
                             디시인사이드에서 삭제가 감지되어 일반 검색 뷰에서는 완전히 숨겨진 게시글들의 원본 제목·본문·식별코드 기록입니다.
                         </p>
                     </div>
-                    <div class="self-end sm:self-auto flex items-center gap-1.5">
+                    <div class="self-end sm:self-auto flex flex-wrap items-center gap-1.5">
+                        <div class="flex items-center gap-1">
+                            <input type="text" id="deletedScanAuthorInput" placeholder="식별코드 (예: status7447)"
+                                   class="w-36 sm:w-40 px-2 py-1.5 rounded-lg border border-slate-300 text-xs font-mono focus:outline-none focus:border-rose-500">
+                            <button type="button" onclick="startAuthorDeletedScan()"
+                                    class="p-1.5 px-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap">
+                                코드 전수조사
+                            </button>
+                        </div>
                         <button type="button" id="deletedScanStartBtn" onclick="startDeletedScan(100000)"
                                 class="p-1.5 px-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1">
                             <i class="fa-solid fa-magnifying-glass-chart"></i>
@@ -1321,6 +1329,33 @@
         let deletedQuery = '';
         let deletedScanTimer = null;
 
+        async function startAuthorDeletedScan(codeOverride = '') {
+            const inp = document.getElementById('deletedScanAuthorInput');
+            const acode = (codeOverride || inp?.value || '').trim();
+            if (!acode) {
+                alert('전수조사할 식별코드(예: status7447)를 입력해 주세요.');
+                return;
+            }
+            if (!confirm(`[${acode}] 작성자의 90일 미삭제 게시글 전체를 갤로그 대조 + 원문 검증으로 전수조사할까요?`)) return;
+            try {
+                const res = await fetch('/api/admin/deleted-scan/start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ author_code: acode })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    alert(data.message || '전수조사를 시작하지 못했습니다.');
+                } else {
+                    closeAuthorProfile();
+                    switchAdminTab('deleted');
+                }
+                pollDeletedScanStatus();
+            } catch (e) {
+                alert('전수조사 시작 요청 중 오류가 발생했습니다.');
+            }
+        }
+
         async function startDeletedScan(limit = 100000) {
             if (!confirm(`최근 ${limit.toLocaleString()}개 미삭제 게시글을 디시 목록과 대조해 삭제된 글을 모두 보관함으로 이동합니다.\n(2단계 고속 검증 · 약 4~5분 소요)\n\n시작하시겠습니까?`)) return;
             try {
@@ -1834,7 +1869,13 @@
                                 <h3 class="text-base sm:text-lg font-extrabold text-slate-900">${escapeHtml(p.latest_nickname)}</h3>
                                 <span class="text-[11px] font-bold px-2 py-0.5 rounded-md border ${bCls}">${escapeHtml(p.inactive_label)}</span>
                             </div>
-                            <div class="font-mono text-xs text-slate-500 mt-0.5">식별코드: ${escapeHtml(p.author_code)}</div>
+                            <div class="font-mono text-xs text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
+                                <span>식별코드: ${escapeHtml(p.author_code)}</span>
+                                <button type="button" onclick="startAuthorDeletedScan('${escapeHtml(p.author_code)}')"
+                                        class="text-[11px] font-sans font-bold px-2 py-0.5 rounded-md bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 transition cursor-pointer">
+                                    🗑️ 삭제글 전수조사
+                                </button>
+                            </div>
                         </div>
                         <button type="button" onclick="closeAuthorProfile()" class="text-slate-400 hover:text-slate-700 p-1 cursor-pointer">
                             <i class="fa-solid fa-xmark text-lg"></i>
